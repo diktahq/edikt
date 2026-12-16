@@ -104,6 +104,7 @@ const (
 	// fixture files in the tree (D46 (b), D58). Retryable: the correction
 	// pass tells the extractor the kind-by-shape rule and the entries.
 	DefectAxisOverclaim = "overclaim"
+	DefectAxisApproval  = "approval"
 )
 
 // LengthDefect is one over-cap text, with everything the correction prompt
@@ -127,16 +128,18 @@ type LengthDefect struct {
 // needs: where it points in the parent, which class of fault it is, and —
 // for a whitespace-only quote whose span is unique — the parent's own bytes.
 type AnchorFaultBrief struct {
-	Kind       string `json:"kind"`   // "directives" | "prohibitions"
-	Index      int    `json:"index"`  // 0-based position within its list
-	Anchor     int    `json:"anchor"` // 0-based within source_excerpts; -1 for "no anchors"
-	LineStart  int    `json:"line_start"`
-	LineEnd    int    `json:"line_end"`
-	Class      string `json:"class"`
-	Head       string `json:"head,omitempty"` // the entry's leading text, so a fresh extraction can find it
-	Canonical  string `json:"canonical,omitempty"`
-	FoundStart int    `json:"found_start,omitempty"`
-	FoundEnd   int    `json:"found_end,omitempty"`
+	Quote         string   `json:"quote,omitempty"`
+	LocatedRanges []string `json:"located_ranges,omitempty"`
+	Kind          string   `json:"kind"`   // "directives" | "prohibitions"
+	Index         int      `json:"index"`  // 0-based position within its list
+	Anchor        int      `json:"anchor"` // 0-based within source_excerpts; -1 for "no anchors"
+	LineStart     int      `json:"line_start"`
+	LineEnd       int      `json:"line_end"`
+	Class         string   `json:"class"`
+	Head          string   `json:"head,omitempty"` // the entry's leading text, so a fresh extraction can find it
+	Canonical     string   `json:"canonical,omitempty"`
+	FoundStart    int      `json:"found_start,omitempty"`
+	FoundEnd      int      `json:"found_end,omitempty"`
 }
 
 // DefectReport is the full picture of one sidecar's defects, on every axis at
@@ -168,7 +171,8 @@ type DefectReport struct {
 
 	// Overclaims lists the entries that asserted behavioral without a
 	// fixture pair, as the gate reported them.
-	Overclaims []string `json:"overclaims,omitempty"`
+	Overclaims     []string `json:"overclaims,omitempty"`
+	DraftApprovals []string `json:"draft_approvals,omitempty"`
 
 	// AnchorFaults is every faulting anchor, in sidecar order. The anchor
 	// correction prompt is rendered from it.
@@ -181,6 +185,8 @@ type DefectReport struct {
 // which is why Axis travels with it.
 func (r DefectReport) Count() int {
 	switch r.Axis {
+	case DefectAxisApproval:
+		return len(r.DraftApprovals)
 	case DefectAxisOverclaim:
 		return len(r.Overclaims)
 	case DefectAxisLength:
@@ -210,6 +216,10 @@ func ClassifyDefects(sidecarPath, parentPath string) DefectReport {
 // over-claim check needs to stat fixture paths; an empty root skips that
 // axis (the caller had no tree to check against).
 func ClassifyDefectsIn(projectRoot, sidecarPath, parentPath string) DefectReport {
+	return classifyDefectsIn(projectRoot, sidecarPath, parentPath, true)
+}
+
+func classifyDefectsIn(projectRoot, sidecarPath, parentPath string, rawDraft bool) DefectReport {
 	var rep DefectReport
 
 	// LOOSE DECODE, NOT sidecar.Load.
@@ -233,6 +243,9 @@ func ClassifyDefectsIn(projectRoot, sidecarPath, parentPath string) DefectReport
 		return rep
 	}
 
+	if rawDraft {
+		rep.DraftApprovals = draftApprovals(sc)
+	}
 	rep.LengthDefects = lengthDefects(sidecarPath, sc)
 	for _, d := range sc.Directives {
 		if d.NeedsReview {
@@ -248,11 +261,17 @@ func ClassifyDefectsIn(projectRoot, sidecarPath, parentPath string) DefectReport
 	// Anchors are measured unconditionally — see the file doc.
 	valid, faults := anchorFaultsOn(sc, parentPath)
 	rep.AnchorsValid, rep.AnchorsBroken = valid, len(faults)
+	parent, _ := os.ReadFile(parentPath)
 	for _, f := range faults {
 		if f.Class == sidecar.FaultClassWhitespaceOnly {
 			rep.AnchorsWhitespaceOnly++
 		}
+		var ranges []string
+		for _, span := range sidecar.Locate(f.Quote, string(parent)) {
+			ranges = append(ranges, fmt.Sprintf("%d-%d", span.LineStart, span.LineEnd))
+		}
 		rep.AnchorFaults = append(rep.AnchorFaults, AnchorFaultBrief{
+			Quote: f.Quote, LocatedRanges: ranges,
 			Kind: f.Kind, Index: f.Index, Anchor: f.Anchor,
 			LineStart: f.LineStart, LineEnd: f.LineEnd,
 			Class: f.Class, Head: entryHead(sc, f.Kind, f.Index), Canonical: f.Canonical,
@@ -273,6 +292,9 @@ func ClassifyDefectsIn(projectRoot, sidecarPath, parentPath string) DefectReport
 	}
 
 	switch {
+	case len(rep.DraftApprovals) > 0:
+		rep.Axis = DefectAxisApproval
+		rep.Summary = fmt.Sprintf("%d draft rule(s) carry human_approved_at", len(rep.DraftApprovals))
 	case len(rep.LengthDefects) > 0:
 		rep.Axis = DefectAxisLength
 		rep.Summary = fmt.Sprintf(
@@ -280,9 +302,8 @@ func ClassifyDefectsIn(projectRoot, sidecarPath, parentPath string) DefectReport
 			len(rep.LengthDefects), MaxItemTextLen, rep.AnchorsValid, rep.AnchorsBroken)
 	case rep.AnchorsBroken > 0:
 		rep.Axis = DefectAxisAnchor
-		rep.Summary = fmt.Sprintf("%d anchor(s) do not quote the parent byte-exactly: %d whitespace-only, "+
-			"%d not verbatim/misnumbered; %d valid",
-			rep.AnchorsBroken, rep.AnchorsWhitespaceOnly, rep.AnchorsBroken-rep.AnchorsWhitespaceOnly, rep.AnchorsValid)
+		rep.Summary = fmt.Sprintf("%d anchor(s) not uniquely located in the parent; %d valid",
+			rep.AnchorsBroken, rep.AnchorsValid)
 	case len(rep.Overclaims) > 0:
 		rep.Axis = DefectAxisOverclaim
 		rep.Summary = fmt.Sprintf("%d entr(y/ies) assert verify_kind behavioral without both fixture files; %d anchor(s) valid",
@@ -389,16 +410,18 @@ func looseParse(path string) (*sidecar.Sidecar, error) {
 	}
 	var doc struct {
 		Directives []struct {
-			Text           string                  `yaml:"text"`
-			SourceExcerpt  *sidecar.SourceExcerpt  `yaml:"source_excerpt"`
-			SourceExcerpts []sidecar.SourceExcerpt `yaml:"source_excerpts"`
-			NeedsReview    bool                    `yaml:"needs_review"`
+			Text            string                  `yaml:"text"`
+			SourceExcerpt   *sidecar.SourceExcerpt  `yaml:"source_excerpt"`
+			SourceExcerpts  []sidecar.SourceExcerpt `yaml:"source_excerpts"`
+			NeedsReview     bool                    `yaml:"needs_review"`
+			HumanApprovedAt string                  `yaml:"human_approved_at"`
 		} `yaml:"directives"`
 		Prohibitions []struct {
-			Text           string                  `yaml:"text"`
-			SourceExcerpt  *sidecar.SourceExcerpt  `yaml:"source_excerpt"`
-			SourceExcerpts []sidecar.SourceExcerpt `yaml:"source_excerpts"`
-			NeedsReview    bool                    `yaml:"needs_review"`
+			Text            string                  `yaml:"text"`
+			SourceExcerpt   *sidecar.SourceExcerpt  `yaml:"source_excerpt"`
+			SourceExcerpts  []sidecar.SourceExcerpt `yaml:"source_excerpts"`
+			NeedsReview     bool                    `yaml:"needs_review"`
+			HumanApprovedAt string                  `yaml:"human_approved_at"`
 		} `yaml:"prohibitions"`
 	}
 	if err := yaml.Unmarshal(raw, &doc); err != nil {
@@ -406,14 +429,14 @@ func looseParse(path string) (*sidecar.Sidecar, error) {
 	}
 	sc := &sidecar.Sidecar{}
 	for _, d := range doc.Directives {
-		nd := sidecar.Directive{Text: d.Text, SourceExcerpts: d.SourceExcerpts, NeedsReview: d.NeedsReview}
+		nd := sidecar.Directive{Text: d.Text, SourceExcerpts: d.SourceExcerpts, NeedsReview: d.NeedsReview, HumanApprovedAt: d.HumanApprovedAt}
 		if d.SourceExcerpt != nil {
 			nd.SourceExcerpt = *d.SourceExcerpt
 		}
 		sc.Directives = append(sc.Directives, nd)
 	}
 	for _, p := range doc.Prohibitions {
-		np := sidecar.Prohibition{Text: p.Text, SourceExcerpts: p.SourceExcerpts, NeedsReview: p.NeedsReview}
+		np := sidecar.Prohibition{Text: p.Text, SourceExcerpts: p.SourceExcerpts, NeedsReview: p.NeedsReview, HumanApprovedAt: p.HumanApprovedAt}
 		if p.SourceExcerpt != nil {
 			np.SourceExcerpt = *p.SourceExcerpt
 		}
@@ -434,6 +457,8 @@ func looseParse(path string) (*sidecar.Sidecar, error) {
 // cannot accidentally send an empty instruction and count it as a seeded retry.
 func (r DefectReport) CorrectionPrompt() string {
 	switch r.Axis {
+	case DefectAxisApproval:
+		return capDiagnostic("CORRECTION PASS — remove human_approved_at; only the owner approves. Re-emit the same extraction without approval fields on: "+strings.Join(r.DraftApprovals, "; "), correctionPromptCap)
 	case DefectAxisLength:
 		var entries, lens []string
 		for _, d := range r.LengthDefects {
@@ -449,7 +474,7 @@ func (r DefectReport) CorrectionPrompt() string {
 				"wrote %d text(s) over the %d-character ceiling (%s; lengths %s): %s. Split each "+
 				"at its natural seam per sidecar-extractor.md:742 into atomic statements, "+
 				"each anchored to the parent lines it states. The rest of that attempt "+
-				"validated — %d anchor(s) quoted the parent byte-exactly — so extract "+
+				"validated — %d anchor(s) were uniquely located in the parent — so extract "+
 				"everything else the same way.",
 			len(r.LengthDefects), MaxItemTextLen, pluralKind(r.LengthDefects),
 			strings.Join(lens, "/"), strings.Join(entries, "; "), r.AnchorsValid), correctionPromptCap)
@@ -520,9 +545,9 @@ func (r DefectReport) anchorCorrectionPrompt() string {
 	var b strings.Builder
 	fmt.Fprintf(&b,
 		"CORRECTION PASS — do not re-extract from scratch. %d of %d anchors do not "+
-			"quote the parent byte-exactly. Every anchor's quote must be ONE contiguous "+
-			"slice of the parent's bytes at the lines it records, line breaks and "+
-			"indentation included. Re-quote only these:",
+			"locate uniquely in the parent. Every anchor's quote must be one contiguous "+
+			"passage after whitespace normalization; recorded ranges do not decide "+
+			"currency. Re-quote only these:",
 		r.AnchorsBroken, r.AnchorsValid+r.AnchorsBroken)
 	ordered := make([]AnchorFaultBrief, 0, len(r.AnchorFaults))
 	for _, f := range r.AnchorFaults {
@@ -551,6 +576,12 @@ func anchorFaultInstruction(f AnchorFaultBrief) string {
 		entry += fmt.Sprintf(" (%q)", f.Head)
 	}
 	where := fmt.Sprintf("%s anchor %d, %s", entry, f.Anchor, lines)
+	if len(f.LocatedRanges) > 1 {
+		return fmt.Sprintf("%s: quote %q is ambiguous, located at every range: %s. Use a longer quote that occurs exactly once in the parent", entry, f.Quote, strings.Join(f.LocatedRanges, ", "))
+	}
+	if f.Quote != "" && len(f.LocatedRanges) == 0 {
+		return fmt.Sprintf("%s: missing quote %q was not found in the parent. Quote one contiguous passage present exactly once; never splice separate pieces together", where, f.Quote)
+	}
 	switch f.Class {
 	case sidecar.FaultClassWhitespaceOnly:
 		if f.Canonical != "" {
@@ -572,8 +603,8 @@ func anchorFaultInstruction(f AnchorFaultBrief) string {
 		}
 		return fmt.Sprintf("%s (empty quote): quote the parent lines it states", where)
 	default: // not-verbatim
-		return fmt.Sprintf("%s (not verbatim): the quote is not at those lines — quote one contiguous "+
-			"slice of %s as the file has it; never splice separate pieces together", where, lines)
+		return fmt.Sprintf("%s (not verbatim): the quote does not locate uniquely in the parent — quote one contiguous "+
+			"passage that occurs uniquely; never splice separate pieces together", where)
 	}
 }
 
@@ -619,4 +650,21 @@ func pluralKind(ds []LengthDefect) string {
 		return "directives/prohibitions"
 	}
 	return "directives"
+}
+
+// draftApprovals names only extractor proposals; merged owner approvals never
+// pass through this raw-draft check.
+func draftApprovals(sc *sidecar.Sidecar) []string {
+	var out []string
+	for i, d := range sc.Directives {
+		if d.HumanApprovedAt != "" {
+			out = append(out, fmt.Sprintf("directives[%d] %q", i, d.Text))
+		}
+	}
+	for i, p := range sc.Prohibitions {
+		if p.HumanApprovedAt != "" {
+			out = append(out, fmt.Sprintf("prohibitions[%d] %q", i, p.Text))
+		}
+	}
+	return out
 }

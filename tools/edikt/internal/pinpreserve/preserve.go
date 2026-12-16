@@ -408,12 +408,12 @@ type artifactPin struct {
 var artifactPinTable = []artifactPin{
 	{name: "paths", restore: restoreApprovedPaths},
 	{name: "paths_approval", restore: restoreApprovalReceipt},
-	// ---- SPEC-023 phase 5: the two AUTHORED LISTS.  // edikt-guard:allow
+	// ---- Authored directive and suppression lists.  // edikt-guard:allow
 	//
-	// Neither is extracted from anything. A human typed the manual directive,
-	// or named a directive to subtract; the extractor's allowed-key list
-	// forbids it writing either. So a regeneration produces a sidecar with
-	// both absent and the list is gone unless it is carried here.
+	// None is extracted from anything. A human typed the manual directive,
+	// or named an extracted entry to subtract; the extractor's allowed-key list
+	// forbids it writing these. So a regeneration produces a sidecar with
+	// these absent and each list is gone unless it is carried here.
 	{name: "manual_directives", restore: restoreAuthoredList(
 		func(s *sidecar.Sidecar) []string { return s.ManualDirectives },
 		func(s *sidecar.Sidecar, v []string) { s.ManualDirectives = v },
@@ -423,6 +423,11 @@ var artifactPinTable = []artifactPin{
 		func(s *sidecar.Sidecar) []string { return s.SuppressedDirectives },
 		func(s *sidecar.Sidecar, v []string) { s.SuppressedDirectives = v },
 		"the suppressed-directive list",
+	)},
+	{name: "suppressed_prohibitions", restore: restoreAuthoredList(
+		func(s *sidecar.Sidecar) []string { return s.SuppressedProhibitions },
+		func(s *sidecar.Sidecar, v []string) { s.SuppressedProhibitions = v },
+		"the suppressed-prohibition list",
 	)},
 }
 
@@ -478,7 +483,7 @@ func restoreApprovalReceipt(artifactID string, before, after *sidecar.Sidecar, r
 
 // restoreAuthoredList carries a WHOLE-LIST artifact-level field forward.
 //
-// `manual_directives` and `suppressed_directives` are the two fields of this
+// Manual directives and suppression lists are the fields of this
 // shape (SPEC-023 SR-013). They belong to the sidecar, not to any one entry,  // edikt-guard:allow
 // and there is NO MATCHING STEP: nothing has to find a directive again, so
 // nothing can fail to. That is the same structural fact artifact-level `paths`
@@ -802,57 +807,61 @@ func preserveArm(artifactID string, arm entryArm, res *PreserveResult, reinstate
 		}
 	}
 
-	for _, bd := range arm.before {
+	// Check uniqueness in both directions before writing any fields. When
+	// multiple prior entries collapse onto one output, even an unpinned
+	// predecessor makes its ownership ambiguous. Keep the two kinds separate.
+	type match struct {
+		target     int
+		normalized bool
+		reason     string
+	}
+	matches := make([]match, len(arm.before))
+	predecessors := make([]int, arm.count)
+	for i, bd := range arm.before {
+		exact := byText[bd.Text]
+		if len(exact) == 1 {
+			matches[i].target = exact[0]
+		} else if len(exact) > 1 {
+			matches[i].reason = fmt.Sprintf("%d %ss now carry its exact text — attaching it to one would invent an approval", len(exact), arm.kind)
+			continue
+		} else {
+			norm := byNorm[lossless.NormalizeNounPhrase(bd.Text)]
+			switch len(norm) {
+			case 0:
+				matches[i].reason = fmt.Sprintf("the %s it was pinned to has no counterpart after regeneration", arm.kind)
+				continue
+			case 1:
+				matches[i].target, matches[i].normalized = norm[0], true
+			default:
+				matches[i].reason = fmt.Sprintf("%d %ss now match its subject — attaching it to one would invent an approval", len(norm), arm.kind)
+				continue
+			}
+		}
+		predecessors[matches[i].target]++
+	}
+
+	for i, bd := range arm.before {
 		p := pinOf(bd)
 		if p.empty() {
 			continue
 		}
-		exact := byText[bd.Text]
-		if len(exact) == 1 {
-			d := arm.get(exact[0])
+		m := matches[i]
+		reason := m.reason
+		if reason == "" && predecessors[m.target] > 1 {
+			reason = fmt.Sprintf("%d prior %ss match one regenerated entry — attaching their pins would invent an approval", predecessors[m.target], arm.kind)
+		}
+		if reason == "" {
+			d := arm.get(m.target)
 			if fields := applyPin(&d, p); len(fields) > 0 {
-				arm.put(exact[0], d)
+				arm.put(m.target, d)
 				res.DirectivePins++
+				if m.normalized {
+					res.MatchedByNormForm++
+				}
 				armChanged = true
 				*reinstated = append(*reinstated, reinstatedFields(artifactID, arm.kind, bd.Text, p, fields)...)
 			}
 			continue
-		}
-		n := lossless.NormalizeNounPhrase(bd.Text)
-		norm := byNorm[n]
-		// The normalized fallback is reached only when the exact text found
-		// NOTHING. An ambiguous exact match must not fall through to it: the
-		// duplicates normalize to the same form, so the fallback would either
-		// re-derive the same ambiguity under a reason describing the wrong
-		// mechanism, or — when the text has no normal form at all — report a
-		// deletion that did not happen.
-		if len(exact) == 0 && len(norm) == 1 {
-			d := arm.get(norm[0])
-			if fields := applyPin(&d, p); len(fields) > 0 {
-				arm.put(norm[0], d)
-				res.DirectivePins++
-				res.MatchedByNormForm++
-				armChanged = true
-				*reinstated = append(*reinstated, reinstatedFields(artifactID, arm.kind, bd.Text, p, fields)...)
-			}
-			continue
-		}
-		// AMBIGUOUS OR ABSENT. Reported for re-approval, never attached to a
-		// best guess: a sidecar claiming a human approved a command against a
-		// rule they never saw it on is worse than one missing the command.
-		//
-		// THE THREE REASONS ARE KEPT APART because an operator acts on them
-		// differently: a deletion is accepted or the rule is re-authored, while
-		// an ambiguity is resolved by re-approving against one of several
-		// entries that are still sitting in the file. Telling them a directive
-		// has "no counterpart" when two carry its exact text sends them hunting
-		// for something that was never removed.
-		reason := fmt.Sprintf("the %s it was pinned to has no counterpart after regeneration", arm.kind)
-		switch {
-		case len(exact) > 1:
-			reason = fmt.Sprintf("%d %ss now carry its exact text — attaching it to one would invent an approval", len(exact), arm.kind)
-		case len(norm) > 1:
-			reason = fmt.Sprintf("%d %ss now match its subject — attaching it to one would invent an approval", len(norm), arm.kind)
 		}
 		for _, f := range entryPinTable {
 			v, ok := p.values[f.name]
@@ -960,6 +969,26 @@ func earlyResult(artifactID string, before *sidecar.Sidecar, beforeLoadErr error
 // "not present on disk": Unrestorable can never be restored, and a non-empty
 // reinstated list means the live file did not carry the pin when it was read.
 func computePins(artifactID string, before, after *sidecar.Sidecar) (*PreserveResult, []PinnedField, bool) {
+	res, reinstated, changed := RestoreRecordPins(artifactID, before, after)
+
+	// ---- per-entry pins ----------------------------------------------------
+	// BOTH KINDS, ONE PATH (SR-002). The body lives in preserveArm and runs
+	// once per collection; nothing here knows whether it is looking at a
+	// directive or a prohibition.
+	for _, arm := range entryArms(before, after) {
+		if preserveArm(artifactID, arm, res, &reinstated) {
+			changed = true
+		}
+	}
+	sortPinnedFields(res.Unrestorable)
+
+	sortPinnedFields(reinstated)
+	return res, reinstated, changed
+}
+
+// RestoreRecordPins restores record-level pins in memory, without matching rules.
+// Both the legacy preservation path and the identity merge use this table.
+func RestoreRecordPins(artifactID string, before, after *sidecar.Sidecar) (*PreserveResult, []PinnedField, bool) {
 	res := &PreserveResult{}
 	var reinstated []PinnedField
 	changed := false
@@ -995,19 +1024,34 @@ func computePins(artifactID string, before, after *sidecar.Sidecar) (*PreserveRe
 		})
 	}
 
-	// ---- per-entry pins ----------------------------------------------------
-	// BOTH KINDS, ONE PATH (SR-002). The body lives in preserveArm and runs
-	// once per collection; nothing here knows whether it is looking at a
-	// directive or a prohibition.
-	for _, arm := range entryArms(before, after) {
-		if preserveArm(artifactID, arm, res, &reinstated) {
+	if before.SchemaVersion == sidecar.SchemaVersionV3 && after.SchemaVersion == sidecar.SchemaVersionV3 {
+		if !sameOrderedStrings(before.ManualDirectiveIDs, after.ManualDirectiveIDs) {
+			after.ManualDirectiveIDs = append([]string(nil), before.ManualDirectiveIDs...)
+			changed = true
+		}
+		if after.NextManualSeq != before.NextManualSeq {
+			after.NextManualSeq = before.NextManualSeq
 			changed = true
 		}
 	}
-	sortPinnedFields(res.Unrestorable)
-
-	sortPinnedFields(reinstated)
+	res.PathsProvenance = pathsProvenanceOf(after)
 	return res, reinstated, changed
+}
+
+// EntryPins lists a rule's pinned fields in table order, for retirement reports.
+func EntryPins(d sidecar.Directive) []PinnedField {
+	var fields []PinnedField
+	for _, f := range entryPinTable {
+		if v := f.read(&d); v.present {
+			fields = append(fields, PinnedField{Field: f.name, Value: v.String(), Scope: ScopeEntry})
+		}
+	}
+	return fields
+}
+
+// ProhibitionPins uses the same pin table as directives.
+func ProhibitionPins(p sidecar.Prohibition) []PinnedField {
+	return EntryPins(directiveShapeOf(p))
 }
 
 // reinstatedFields renders the field names applyPin actually wrote back into

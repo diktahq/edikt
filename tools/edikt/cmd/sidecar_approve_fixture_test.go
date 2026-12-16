@@ -193,6 +193,9 @@ proposed_at: "2026-09-02T00:00:00Z"
 	if runErr != nil {
 		t.Fatalf("want exit 0, got: %v\noutput: %s", runErr, out)
 	}
+	if diff := readOnlyDiff(t, dir); diff.AcceptedVerify != "true" || diff.Edited {
+		t.Fatalf("approval history must reflect the prohibition, got %+v", diff)
+	}
 	body, err := os.ReadFile(sidecarPath)
 	if err != nil {
 		t.Fatal(err)

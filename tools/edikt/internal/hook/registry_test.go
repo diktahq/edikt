@@ -2,6 +2,7 @@ package hook
 
 import (
 	"encoding/json"
+	"github.com/diktahq/edikt/tools/edikt/internal/codexhooks"
 	"os"
 	"path/filepath"
 	"testing"
@@ -49,6 +50,13 @@ func TestRegistryParity(t *testing.T) {
 	f := loadRepoRegistry(t)
 	migrated := f.MigratedNames()
 	registered := Names()
+	hosts := map[string]bool{}
+	for _, row := range f.Hooks {
+		if row.Host != "" && !hosts[row.Host] {
+			registered = append(registered, HostNames(row.Host)...)
+			hosts[row.Host] = true
+		}
+	}
 
 	// The denominator, always. "0 mismatches" over 24 rows and "0 mismatches"
 	// over an empty file are the same sentence and different facts.
@@ -64,6 +72,40 @@ func TestRegistryParity(t *testing.T) {
 		t.Errorf("Go handler %q is registered but no registry row declares it migrated — "+
 			"no shim will ever reach it and the corpus recorder does not know it exists", n)
 	}
+	rendered, err := codexhooks.Render()
+	if err != nil {
+		t.Fatal(err)
+	}
+	var doc struct {
+		Hooks map[string][]struct{ Hooks []struct{ Command string } }
+	}
+	if err := json.Unmarshal(rendered, &doc); err != nil {
+		t.Fatal(err)
+	}
+	commands := map[string]string{}
+	for event, groups := range doc.Hooks {
+		for _, group := range groups {
+			for _, h := range group.Hooks {
+				commands[h.Command] = event
+			}
+		}
+	}
+	checked := 0
+	for _, row := range f.Hooks {
+		if row.Command == "" {
+			continue
+		}
+		event, _ := row.EventName()
+		if commands[row.Command] != event {
+			t.Errorf("command row %s missing from rendered event %s", row.Name, event)
+		}
+		delete(commands, row.Command)
+		checked++
+	}
+	if len(commands) != 0 || checked != 2 {
+		t.Fatalf("renderer parity: %d rows checked, unmatched: %v", checked, commands)
+	}
+
 }
 
 // TestRegistryParityCanFail is the sensitivity control for the gate above.
@@ -93,7 +135,7 @@ func TestRegistryRowsAreWellFormed(t *testing.T) {
 		if !NamePattern.MatchString(r.Name) {
 			t.Errorf("row %q: name does not match %s — Register would panic on it", r.Name, NamePattern)
 		}
-		if _, err := os.Stat(filepath.Join(root, "templates", "hooks", r.File)); err != nil {
+		if _, err := os.Stat(filepath.Join(root, "templates", "hooks", r.File)); r.File != "" && err != nil {
 			t.Errorf("row %q declares file %s which does not exist: %v", r.Name, r.File, err)
 		}
 		ev, has := r.EventName()
@@ -191,4 +233,40 @@ func TestRegisterRejectsBadInput(t *testing.T) {
 		}()
 		r.Register("some-hook", func(*Invocation) Result { return Result{} })
 	})
+}
+
+func TestRegistryHostForms(t *testing.T) {
+	for _, tc := range []struct {
+		body  string
+		valid bool
+	}{
+		{"name: fixture\n    file: fixture.sh", true},
+		{"name: fixture\n    host: codex\n    command: edikt hook run fixture --host codex", true},
+		{"name: fixture", false},
+		{"name: fixture\n    host: other\n    file: fixture.sh", false},
+		{"name: fixture\n    host: codex\n    file: fixture.sh\n    command: edikt hook run fixture --host codex", false},
+		{"name: fixture\n    host: codex\n    command: edikt hook run other --host codex", false},
+	} {
+		path := filepath.Join(t.TempDir(), RegistryFileName)
+		body := "schema_version: 1\nhooks:\n  - event: SessionStart\n    class: injector\n    status: migrated\n    " + tc.body + "\n"
+		if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := LoadRegistryFile(path)
+		if (err == nil) != tc.valid {
+			t.Errorf("%s: %v", body, err)
+		}
+	}
+}
+
+func TestRegistryHostIsolation(t *testing.T) {
+	r := NewRegistry()
+	r.Register("fixture", func(*Invocation) Result { return Result{ExitCode: 1} })
+	r.RegisterForHost("codex", "fixture", func(*Invocation) Result { return Result{ExitCode: 2} })
+	for host, want := range map[string]int{"": 1, "codex": 2} {
+		h, ok := r.Lookup(RegistrationKey(host, "fixture"))
+		if !ok || h(&Invocation{}).ExitCode != want {
+			t.Fatalf("wrong handler for %q", host)
+		}
+	}
 }

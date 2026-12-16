@@ -158,6 +158,8 @@ After gathering answers (either via interview or via extraction), draft the guid
 | `/edikt:guideline:new ADR-942` | Identifier, read the ADR, derive guideline from its Decision section |
 | `/edikt:guideline:new "api-design per ADR-955 and docs/openapi.yaml"` | Prose with multiple refs, read all, extract rules |
 
+Rule sentences: modal wording anywhere, or any sentence under ## Decision (ADRs) or ## Statement (invariants).
+
 ### 4. Validate Language
 
 Before writing, check every rule in the Rules section:

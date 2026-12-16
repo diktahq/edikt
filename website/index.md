@@ -10,7 +10,7 @@ layout: home
 <section class="hero">
   <span class="eyebrow">Architecture governance for agentic engineering</span>
   <h1>Your coding standards, enforced. Your decisions, remembered.</h1>
-  <p class="lede">Capture an architecture decision once. edikt compiles it into a directive the model follows automatically — every session, every engineer, without you saying it twice.</p>
+  <p class="lede">Record an engineering decision once. Edikt gives your coding agent the relevant rules as it works and reviews changes against the decisions in force when work began.</p>
   <div class="ctas">
     <a class="btn btn-primary" href="/getting-started">Get started — 5 minutes →</a>
     <a class="btn btn-ghost" href="/what-is-edikt">What is edikt?</a>
@@ -22,12 +22,12 @@ layout: home
       <button class="install-copy" type="button" aria-label="Copy install command">Copy</button>
     </div>
     <div class="install-code-row">
-      <code id="install-curl" role="tabpanel"><span class="prompt">$</span> curl -fsSL https://github.com/diktahq/edikt/releases/download/v0.9.1/install.sh | bash</code>
+      <code id="install-curl" role="tabpanel"><span class="prompt">$</span> curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash -s -- --ref v1.0.0</code>
       <code id="install-brew" role="tabpanel" hidden><span class="prompt">$</span> brew install diktahq/tap/edikt</code>
     </div>
   </div>
-  <p class="harness-note">Homebrew installs the launcher only — follow with <code>edikt install v0.9.1</code> and <code>edikt use v0.9.1</code> to fetch the payload. Already running edikt? <a href="/guides/upgrading">Upgrading</a>.</p>
-  <p class="harness-note"><span class="now">Claude Code</span> today — Codex and other harnesses next.</p>
+  <p class="harness-note">Homebrew installs the launcher only — follow with <code>edikt install v1.0.0</code> and <code>edikt use v1.0.0</code> to fetch the payload. Already running edikt? <a href="/guides/upgrading">Upgrade to v1.0</a>.</p>
+  <p class="harness-note"><span class="now">Claude Code</span> and <a href="/what-is-edikt#codex-support">Codex</a> · <a href="/changelog">What’s new in v1.0.0</a></p>
 </section>
 
 <section class="replay" id="replay">
@@ -116,7 +116,7 @@ layout: home
 </section>
 
 <section class="proof reveal">
-  <span class="chip"><b>v0.9.0</b> · Cosign-signed releases</span>
+  <span class="chip"><b>v1.0.0</b> · Signed release checksums</span>
   <span class="chip"><b>Elastic-2.0</b> · Open source</span>
   <span class="chip"><b>No build step</b> · No npm, no compiler</span>
   <span class="chip"><b>Plain markdown</b> · You own every file</span>

@@ -9,7 +9,7 @@ import (
 )
 
 // stageManifestProject builds a templates root declaring three `always:` agents
-// and one default rule pack, plus a project installing whichever of them the
+// and two default rule packs, plus a project installing whichever of them the
 // caller names.
 func stageManifestProject(t *testing.T, installedAgents, installedRules []string) (projectRoot, templatesRoot string) {
 	t.Helper()
@@ -58,6 +58,11 @@ func stageManifestProject(t *testing.T, installedAgents, installedRules []string
 			t.Fatal(err)
 		}
 	}
+	config := "rules: {}\n"
+	if len(installedRules) > 0 {
+		config = "rules:\n  code-quality: { include: all }\n  testing: { include: all }\n"
+	}
+	writeFile(t, filepath.Join(projectRoot, ".edikt", "config.yaml"), config)
 	return projectRoot, templatesRoot
 }
 
@@ -99,6 +104,7 @@ func TestManifestDrift_ReportsRetired(t *testing.T) {
 	project, templates := stageManifestProject(t,
 		[]string{"architect", "sidecar-extractor", "governance-verifier", "pre-compact-helper"},
 		[]string{"code-quality"})
+	writeFile(t, filepath.Join(project, ".claude", "agents", "pre-compact-helper.md"), "---\nedikt_template_version: 0.8.0\n---\n# Old edikt agent\n")
 
 	var buf bytes.Buffer
 	_, ran := runManifestDriftCheck(project, templates, &buf)
@@ -110,8 +116,7 @@ func TestManifestDrift_ReportsRetired(t *testing.T) {
 	}
 }
 
-// A user's own agent is NOT retired. INV-019's boundary requires ownership to
-// be provable, and a template still shipping for a slug proves it is edikt's.
+// Neither a user's own agent nor an agent with a shipped template is retired.
 func TestManifestDrift_DoesNotCallAShippedTemplateRetired(t *testing.T) {
 	// `architect` is shipped but not in `always:` here — it IS declared, so it
 	// must not appear as retired either.
@@ -136,8 +141,49 @@ func TestManifestDrift_DoesNotCallAShippedTemplateRetired(t *testing.T) {
 	if strings.Contains(out, "retired: docs") {
 		t.Errorf("an agent this version still ships was called retired:\n%s", out)
 	}
-	if !strings.Contains(out, "retired: my-team-reviewer") {
-		t.Logf("note: user agent reported as retired — acceptable only if the report never removes; got:\n%s", out)
+	if strings.Contains(out, "retired: my-team-reviewer") {
+		t.Errorf("a user's own agent was called retired:\n%s", out)
+	}
+}
+
+func TestManifestDrift_RetiredAgentsRequireOwnership(t *testing.T) {
+	for _, tc := range []struct {
+		name, body, config string
+		retired            bool
+	}{
+		{"user agent", "# My reviewer\n", "", false},
+		{"body mentions provenance", "# My reviewer\nedikt_template_version: 0.8.0\n", "", false},
+		{"version provenance", "---\nedikt_template_version: 0.8.0\n---\n# Old edikt agent\n", "", true},
+		{"hash provenance", "---\nedikt_template_hash: old-template-hash\n---\n# Old edikt agent\n", "", true},
+		{"generated marker", "<!-- edikt:generated -->\n# Old edikt agent\n", "", true},
+		{"custom marker", "---\nedikt_template_version: 0.8.0\n---\n<!-- edikt:custom -->\n# My reviewer\n", "", false},
+		{"custom config", "---\nedikt_template_version: 0.8.0\n---\n# My reviewer\n", "agents:\n  custom: [my-reviewer]\n", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			project, templates := stageManifestProject(t,
+				[]string{"architect", "sidecar-extractor", "governance-verifier"}, nil)
+			writeFile(t, filepath.Join(project, ".edikt", "config.yaml"), "rules: {}\n"+tc.config)
+			writeFile(t, filepath.Join(project, ".claude", "agents", "my-reviewer.md"), tc.body)
+			removedTemplate := filepath.Join(templates, "agents", "my-reviewer.md")
+			writeFile(t, removedTemplate, "# Former template\n")
+			if err := os.Remove(removedTemplate); err != nil {
+				t.Fatal(err)
+			}
+			var buf bytes.Buffer
+			warns, ran := runManifestDriftCheck(project, templates, &buf)
+			out := buf.String()
+			wantWarnings := 0
+			if tc.retired {
+				wantWarnings = 1
+			}
+			if !ran || warns != wantWarnings || strings.Contains(out, "retired: my-reviewer\n") != tc.retired {
+				t.Errorf("retirement requires edikt ownership without customization; ran=%v warns=%d:\n%s", ran, warns, out)
+			}
+			remedy := "review retired agent files and delete those you no longer need"
+			if strings.Contains(out, remedy) != tc.retired {
+				t.Errorf("retirement remedy must accompany only owned retired agents:\n%s", out)
+			}
+		})
 	}
 }
 
@@ -158,7 +204,7 @@ func TestManifestDrift_CleanProjectReportsDenominator(t *testing.T) {
 	if warns != 0 {
 		t.Errorf("clean project warned:\n%s", out)
 	}
-	if !strings.Contains(out, "agents — 3 of 3 declared present") {
+	if !strings.Contains(out, "agents — 3 of 3 always-installed agents this version declares are present") {
 		t.Errorf("agents line carries no denominator:\n%s", out)
 	}
 	if !strings.Contains(out, "rule packs — 2 of 2 declared present") {
@@ -220,7 +266,7 @@ func TestManifestDrift_PartialRulePackInstallIsDrift(t *testing.T) {
 }
 
 // A project that compiles governance keeps governance.md in .claude/rules/ and
-// installs no packs. It must read as opted out, with the denominator stated.
+// declares no packs. It must read as opted out from its config.
 func TestManifestDrift_CompiledGovernanceIsNotRulePackDrift(t *testing.T) {
 	project, templates := stageManifestProject(t,
 		[]string{"architect", "sidecar-extractor", "governance-verifier"}, nil)
@@ -231,10 +277,103 @@ func TestManifestDrift_CompiledGovernanceIsNotRulePackDrift(t *testing.T) {
 	var buf bytes.Buffer
 	runManifestDriftCheck(project, templates, &buf)
 	out := buf.String()
-	if !strings.Contains(out, "rule packs — none of the 2 declared are installed") {
-		t.Errorf("compiled-governance project not reported as opted out with a denominator:\n%s", out)
+	if !strings.Contains(out, "rule packs — no packs declared in .edikt/config.yaml") {
+		t.Errorf("compiled-governance project not reported as opted out:\n%s", out)
 	}
 	if strings.Contains(out, "retired: governance") {
 		t.Errorf("compiled governance output was reported as a retired rule pack:\n%s", out)
+	}
+}
+
+func TestManifestDrift_NonMappingRulesAreUnmeasured(t *testing.T) {
+	project, templates := stageManifestProject(t,
+		[]string{"architect", "sidecar-extractor", "governance-verifier"}, nil)
+	writeFile(t, filepath.Join(project, ".edikt", "config.yaml"), "rules: [code-quality]\npaths:\n  decisions: custom/adrs\n")
+	var buf bytes.Buffer
+	warns, ran := runManifestDriftCheck(project, templates, &buf)
+	out := buf.String()
+	if !ran || warns != 1 {
+		t.Errorf("want one unmeasured warning; ran=%v warns=%d:\n%s", ran, warns, out)
+	}
+	for _, want := range []string{"rule packs — UNMEASURED", "rules:", "sequence", "code-quality"} {
+		if !strings.Contains(out, want) {
+			t.Errorf("missing %q:\n%s", want, out)
+		}
+	}
+	if strings.Contains(out, "cannot unmarshal") || strings.Contains(out, "config.yaml unreadable or invalid") {
+		t.Errorf("malformed rules treated as a whole-config parse failure:\n%s", out)
+	}
+}
+
+func TestManifestDrift_RetiredRulePacksRequireOwnership(t *testing.T) {
+	project, templates := stageManifestProject(t,
+		[]string{"architect", "sidecar-extractor", "governance-verifier"}, nil)
+	for name, content := range map[string]string{
+		"custom":        "# User-authored rules\n",
+		"linter-eslint": "---\npaths: \"**/*.js\"\nsource: linter\nlinter: eslint\ngenerated-by: edikt:sync\n---\n<!-- edikt:generated -->\n# Synced linter rules\n",
+		"old-pack":      "<!-- edikt:generated -->\n# Retired edikt pack\n",
+		"team-pack":     "<!-- edikt:generated -->\n# Project override\n",
+		"governance":    "<!-- edikt:generated -->\n# Compiled governance\n",
+	} {
+		writeFile(t, filepath.Join(project, ".claude", "rules", name+".md"), content)
+	}
+	writeFile(t, filepath.Join(project, ".edikt", "rules", "team-pack.md"), "# Project override\n")
+	var buf bytes.Buffer
+	warns, ran := runManifestDriftCheck(project, templates, &buf)
+	out := buf.String()
+	if !ran || warns != 1 || !strings.Contains(out, "retired: old-pack") {
+		t.Errorf("want only the marked retired edikt pack; ran=%v warns=%d:\n%s", ran, warns, out)
+	}
+	for _, name := range []string{"custom", "linter-eslint", "team-pack", "governance"} {
+		if strings.Contains(out, "retired: "+name) {
+			t.Errorf("claimed user or non-pack artifact %q as retired:\n%s", name, out)
+		}
+	}
+}
+
+func TestManifestDrift_UnknownRulePacksAreNotMissing(t *testing.T) {
+	for _, installedUnknown := range []bool{false, true} {
+		name := "absent unknown"
+		if installedUnknown {
+			name = "installed user pack"
+		}
+		t.Run(name, func(t *testing.T) {
+			project, templates := stageManifestProject(t,
+				[]string{"architect", "sidecar-extractor", "governance-verifier"}, nil)
+			writeFile(t, filepath.Join(project, ".edikt", "config.yaml"), "rules:\n  testing: {}\n  unknown-pack: {}\n  team-pack: {}\n")
+			writeFile(t, filepath.Join(project, ".edikt", "rules", "team-pack.md"), "# Team rules\n")
+			writeFile(t, filepath.Join(project, ".claude", "rules", "team-pack.md"), "# Team rules\n")
+			if installedUnknown {
+				writeFile(t, filepath.Join(project, ".claude", "rules", "unknown-pack.md"), "# User rules\n")
+			}
+			var buf bytes.Buffer
+			warns, ran := runManifestDriftCheck(project, templates, &buf)
+			out := buf.String()
+			if !ran || warns != 2 {
+				t.Errorf("want one missing and one unknown warning; ran=%v warns=%d:\n%s", ran, warns, out)
+			}
+			for _, want := range []string{"missing: testing", "run /edikt:upgrade to install them", "unknown: unknown-pack", "remove from `rules:` or add an override at .edikt/rules/<name>.md"} {
+				if !strings.Contains(out, want) {
+					t.Errorf("missing %q:\n%s", want, out)
+				}
+			}
+			for _, unwanted := range []string{"missing: unknown-pack", "missing: team-pack", "unknown: team-pack", "retired: unknown-pack", "retired: team-pack"} {
+				if strings.Contains(out, unwanted) {
+					t.Errorf("misclassified pack %q:\n%s", unwanted, out)
+				}
+			}
+		})
+	}
+}
+
+func TestManifestDrift_UnknownOnlyDoesNotRecommendUpgrade(t *testing.T) {
+	project, templates := stageManifestProject(t,
+		[]string{"architect", "sidecar-extractor", "governance-verifier"}, nil)
+	writeFile(t, filepath.Join(project, ".edikt", "config.yaml"), "rules:\n  unknown-pack: {}\n")
+	var buf bytes.Buffer
+	warns, _ := runManifestDriftCheck(project, templates, &buf)
+	out := buf.String()
+	if warns != 1 || !strings.Contains(out, "unknown: unknown-pack") || strings.Contains(out, "/edikt:upgrade") || strings.Contains(out, "OK: rule packs") {
+		t.Errorf("unknown pack needs an actionable declaration remedy, not upgrade:\n%s", out)
 	}
 }

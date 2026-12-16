@@ -22,7 +22,7 @@ In v0.6.0, every ADR has a co-located `<ADR>.edikt.yaml` sidecar that holds comp
 ## What it does
 
 1. Resolves the ADR path(s) from the ID, path, or (if omitted) every accepted ADR
-2. Dispatches the `sidecar-extractor` agent (`context: fork`, `model: sonnet`, `maxTurns: 8`, `tools: [Read, Write]`) with a locked prompt — at most 2 concurrently when processing all ADRs
+2. Dispatches the `sidecar-extractor` agent (`maxTurns: 20`, model inherited unless you configure `extractor.model`) with a locked prompt — at most 2 concurrently when processing all ADRs
 3. The agent reads the Decision section of the prose `.md`
 4. Extracts MUST/NEVER directives, derives `topic` and `signals`, captures `source_excerpts` per directive
 5. Writes `<ADR>.edikt.yaml` (canonical YAML serialization — sorted keys, 2-space indent, LF line endings)

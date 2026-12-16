@@ -47,8 +47,7 @@ func Marshal(s *Sidecar) ([]byte, error) {
 	return marshalUncached(s)
 }
 
-// marshalUncached is the underlying encoder path; Marshal calls it on cache
-// miss, and Load calls it once to seed the cache.
+// marshalUncached encodes legacy fields directly, preserving v1/v2 output.
 func marshalUncached(s *Sidecar) ([]byte, error) {
 	clone := *s
 	if clone.Signals == nil {
@@ -59,15 +58,39 @@ func marshalUncached(s *Sidecar) ([]byte, error) {
 		clone.Signals = sigs
 	}
 	clone.SourcePath = ""
+	var manual []manualDirective
+	if clone.SchemaVersion == SchemaVersionV3 {
+		if len(clone.ManualDirectiveIDs) != len(clone.ManualDirectives) {
+			return nil, fmt.Errorf("manual_directives: identity/text count mismatch")
+		}
+		for i, text := range clone.ManualDirectives {
+			manual = append(manual, manualDirective{ID: clone.ManualDirectiveIDs[i], Text: text})
+		}
+		clone.ManualDirectives = nil
+	}
 
 	var buf bytes.Buffer
 	enc := yaml.NewEncoder(&buf)
 	enc.SetIndent(2)
-	if err := enc.Encode(&clone); err != nil {
+	if err := enc.Encode(sidecarFields(clone)); err != nil {
 		return nil, fmt.Errorf("marshal sidecar: %w", err)
 	}
 	if err := enc.Close(); err != nil {
 		return nil, fmt.Errorf("close encoder: %w", err)
+	}
+	// Append v3 manual objects with a fresh encoder so they belong to the
+	// same mapping, without a YAML document separator or a node round trip.
+	if len(manual) > 0 {
+		enc = yaml.NewEncoder(&buf)
+		enc.SetIndent(2)
+		if err := enc.Encode(struct {
+			Manual []manualDirective `yaml:"manual_directives"`
+		}{manual}); err != nil {
+			return nil, fmt.Errorf("marshal sidecar: %w", err)
+		}
+		if err := enc.Close(); err != nil {
+			return nil, fmt.Errorf("close encoder: %w", err)
+		}
 	}
 	return buf.Bytes(), nil
 }

@@ -228,6 +228,6 @@ There are no pre-migration `.md` snapshots. Recovery is via version control, so 
 ## Related
 
 - [`edikt migrate sidecars`](/commands/migrate) — flag reference + JSON output shape
-- [Upgrading to v0.7.0](/guides/v0.7.0-upgrade) — the orchestrated path via `/edikt:upgrade`, including this migration as one step
+- [Upgrade to v1.0](/guides/upgrading)
 - [`/edikt:gov:compile`](/commands/gov/compile) — the second phase
 - [Sidecar Architecture](/governance/sidecar) — the data model migrate produces

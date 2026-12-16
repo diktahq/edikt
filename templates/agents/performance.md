@@ -53,6 +53,10 @@ Before starting any task, state what lens you're applying and what you'll focus 
 - Caching strategy with invalidation design
 - Performance regression test suites
 
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
+
 ---
 
 REMEMBER: Profile before you optimize. The bottleneck is almost never where you think it is. An optimization based on a guess is a change that adds complexity and may make nothing faster.

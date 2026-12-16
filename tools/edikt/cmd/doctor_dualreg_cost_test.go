@@ -45,8 +45,8 @@ func TestDualReg_RedWithCost(t *testing.T) {
 	claudeRoot := t.TempDir()
 	projectRoot := t.TempDir()
 	both := map[string][]string{
-		"SessionStart": {"/h/session-start.sh"},
-		"Stop":         {"/h/stop-hook.sh"},
+		"SessionStart": {"$HOME/.edikt/hooks/session-start.sh"},
+		"Stop":         {"$HOME/.edikt/hooks/stop-hook.sh"},
 	}
 	writeSettingsWithHooks(t, claudeRoot, both)
 	writeSettingsWithHooks(t, filepath.Join(projectRoot, ".claude"), both)
@@ -79,7 +79,7 @@ func TestDualReg_RedWithCost(t *testing.T) {
 func TestDualReg_RedWithNoJournalSaysUnmeasured(t *testing.T) {
 	claudeRoot := t.TempDir()
 	projectRoot := t.TempDir()
-	both := map[string][]string{"SessionStart": {"/h/session-start.sh"}}
+	both := map[string][]string{"SessionStart": {"$HOME/.edikt/hooks/session-start.sh"}}
 	writeSettingsWithHooks(t, claudeRoot, both)
 	writeSettingsWithHooks(t, filepath.Join(projectRoot, ".claude"), both)
 
@@ -100,7 +100,7 @@ func TestDualReg_RedWithNoJournalSaysUnmeasured(t *testing.T) {
 func TestRemoveUserHooks_ResolvedPathOnly(t *testing.T) {
 	dotfiles := t.TempDir()
 	real := writeSettingsWithHooks(t, dotfiles, map[string][]string{
-		"SessionStart": {"/h/session-start.sh", "/h/keep-mine.sh"},
+		"SessionStart": {"$HOME/.edikt/hooks/session-start.sh", "/h/keep-mine.sh"},
 	})
 	claudeRoot := t.TempDir()
 	link := filepath.Join(claudeRoot, "settings.json")

@@ -338,7 +338,7 @@ func runVerifyAll(projectRoot string, govOnly bool) (*AllReport, error) {
 			case verify.StatusTimeout:
 				out.Summary.Timeout++
 				anyFail = true
-			case verify.StatusUnmeasured, verify.StatusUnmeasuredNoCommand:
+			case verify.StatusUnmeasured, verify.StatusUnmeasuredNoCommand, verify.StatusUnmeasuredNoTests:
 				out.Summary.Unmeasured++
 			case verify.StatusSkippedOperational, verify.StatusSkippedInformational,
 				verify.StatusSkippedSuppressed, verify.StatusSkippedOwner:
@@ -511,12 +511,15 @@ func emitAllReport(w io.Writer, r *AllReport) {
 		fail := 0
 		skipped := 0
 		passed := 0
+		unmeasured := 0
 		for _, res := range s.Results {
 			switch res.Status {
 			case verify.StatusPassed:
 				passed++
 			case verify.StatusFailed, verify.StatusTimeout:
 				fail++
+			case verify.StatusUnmeasured, verify.StatusUnmeasuredNoCommand, verify.StatusUnmeasuredNoTests:
+				unmeasured++
 			case verify.StatusSkippedOperational, verify.StatusSkippedInformational:
 				skipped++
 			}
@@ -524,11 +527,16 @@ func emitAllReport(w io.Writer, r *AllReport) {
 		mark := "+"
 		if fail > 0 {
 			mark = "x"
+		} else if unmeasured > 0 {
+			mark = "U"
 		} else if passed == 0 && skipped > 0 {
 			mark = "~"
 		}
 		fmt.Fprintf(w, "  %s %s/%s — %d passed, %d failed, %d skipped\n",
 			mark, s.Kind, s.ID, passed, fail, skipped)
+		if unmeasured > 0 {
+			fmt.Fprintf(w, "      %d unmeasured\n", unmeasured)
+		}
 		// Per-item lines for any failures, so the user knows what to fix.
 		for _, res := range s.Results {
 			if res.Status == verify.StatusFailed || res.Status == verify.StatusTimeout {

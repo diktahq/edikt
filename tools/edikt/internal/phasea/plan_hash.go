@@ -37,7 +37,8 @@ func corpusHash(items []workItem) string {
 //
 //	<item_id> <reason> <artifact_sha256> <sidecar_sha256|->
 //
-// for every candidate item — the FULL work-list, computed before any ceiling
+// A retranslation appends " retranslate" to its item line.
+// For every candidate item — the FULL work-list, computed before any ceiling
 // is applied, so plan_id is identical whether the plan is emitted or refused
 // for exceeding budget — followed, in chain order, by one
 //
@@ -66,7 +67,11 @@ func corpusHash(items []workItem) string {
 func corpusHashWithSuccession(items []workItem, supersedes []string) string {
 	lines := make([]string, 0, len(items)+len(supersedes))
 	for _, it := range items {
-		lines = append(lines, fmt.Sprintf("%s %s %s %s", it.ItemID, it.Reason, it.ArtifactSHA256, sidecarDigest(it.beforeSidecar)))
+		line := fmt.Sprintf("%s %s %s %s", it.ItemID, it.Reason, it.ArtifactSHA256, sidecarDigest(it.beforeSidecar))
+		if it.Retranslate {
+			line += " retranslate"
+		}
+		lines = append(lines, line)
 	}
 	for _, id := range supersedes {
 		lines = append(lines, "supersedes "+id)

@@ -2,9 +2,9 @@
 // the prose it claims to come from.
 //
 // For every directive and prohibition in every sidecar, it asks one
-// question: does source_excerpt.quote actually appear in the parent .md at
-// line_start..line_end? A directive whose quote is absent, empty, or
-// pointing at the wrong lines is a rule the corpus cannot trace to a
+// question: does source_excerpt.quote occur uniquely in the parent after
+// whitespace normalization? A directive whose quote is absent, empty, or
+// ambiguous is a rule the corpus cannot trace to a
 // decision — enforceable-looking text with nothing behind it.
 //
 // Deterministic and read-only. No LLM, no network. It reuses
@@ -197,8 +197,8 @@ func (r *Report) Summary() string {
 	}
 
 	// What this check cannot see, stated in its own output.
-	b.WriteString("  ceiling: grounding proves a quote EXISTS in the prose at the " +
-		"recorded lines. It cannot judge whether the directive text follows from " +
+	b.WriteString("  ceiling: grounding proves a quote occurs uniquely in the prose after " +
+		"whitespace normalization. It cannot judge whether the directive text follows from " +
 		"that quote, whether the quote is the right passage, or whether the " +
 		"directive is normative.\n")
 	return b.String()

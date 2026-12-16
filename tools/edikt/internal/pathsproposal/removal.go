@@ -30,6 +30,7 @@ package pathsproposal
 
 import (
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/diktahq/edikt/tools/edikt/internal/globmatch"
@@ -80,10 +81,10 @@ func CoveredByNamed(path string, tokens map[string]bool) bool {
 // and — the case the ceremony refuses outright — which of those are
 // literally named in the sidecar's own directive/prohibition text.
 type RemovalPreview struct {
-	RemovedGlob    string
-	RemainingGlobs []string
-	Lost           []string // matched by RemovedGlob, NOT matched by any remaining glob
-	NamedLost      []string // subset of Lost named in directive/prohibition prose
+	RemovedGlob     string
+	RemainingGlobs  []string
+	Lost            []string // matched by RemovedGlob, NOT matched by any remaining glob
+	NamedLost       []string // subset of Lost named in directive/prohibition prose
 	FilesEnumerated int
 }
 
@@ -123,8 +124,12 @@ func PreviewRemoval(removedGlob string, remainingGlobs []string, sc *sidecar.Sid
 
 	var texts []string
 	for _, d := range sc.Directives {
-		texts = append(texts, d.Text)
+		if !slices.Contains(sc.SuppressedDirectives, d.Text) {
+			texts = append(texts, d.Text)
+		}
 	}
+	// Manual directives always govern, including text also suppressed above.
+	texts = append(texts, sc.ManualDirectives...)
 	for _, p := range sc.Prohibitions {
 		texts = append(texts, p.Text)
 	}

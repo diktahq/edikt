@@ -2,7 +2,7 @@
 
 Compile accepted ADRs, active invariants, and team guidelines into topic-grouped governance rule files.
 
-The output is four rendered surfaces under `.claude/rules/` (`compile_schema_version: 3`, ADR-059): an always-loaded ambient core (`.claude/rules/governance.md`), per-topic files under `.claude/rules/governance/` loaded when a matching file is edited, a glob-keyed `delivery-map.yaml` recording which directive governs which path and which surface delivers it, and a `manifest.yaml` that proves nothing drifted. A topic file carries every directive of its topic, whether or not the contributing sidecar declares `paths:` — so an empty directive region means a topic with no directives. See [Output structure](#output-structure) below.
+The output is four rendered surfaces under `.claude/rules/` (`compile_schema_version: 3`): an always-loaded ambient core (`.claude/rules/governance.md`), per-topic files under `.claude/rules/governance/` loaded when a matching file is edited, a glob-keyed `delivery-map.yaml` recording which directive governs which path and which surface delivers it, and a `manifest.yaml` that proves nothing drifted. A topic file carries every directive of its topic, whether or not the contributing sidecar declares `paths:` — so an empty directive region means a topic with no directives. See [Output structure](#output-structure) below.
 
 In v0.6.0, compile runs in two phases: **Phase A** (resync, conditional, LLM-backed) and **Phase B** (merge, always, deterministic). Phase B preserves a tight latency budget; Phase A has no SLO but emits mandatory progress UI.
 
@@ -27,7 +27,7 @@ In v0.6.0, compile runs in two phases: **Phase A** (resync, conditional, LLM-bac
 
 ### Phase A — Resync (conditional)
 
-Runs only when one or more sidecars are stale. A sidecar is stale when the SHA-256 of its parent `.md`'s body no longer matches the body hash the sidecar was generated from (recomputed on read, never committed).
+Runs only when one or more sidecars are stale. A non-carried rule is stale when a source quote no longer locates in its parent prose. Body-digest changes are reported separately as advisory body drift; they do not by themselves require extraction.
 
 For every stale sidecar, compile dispatches a goroutine that shells out to the per-artifact `:compile` command. Concurrency is capped at 8 via a semaphore. Failures log to `.edikt/state/compile-errors.log` and don't abort the run; remaining subagents continue.
 
@@ -35,9 +35,9 @@ Progress UI on stderr is mandatory:
 
 ```text
 Phase A — resyncing 3 stale sidecars
-  ✓ ADR-001-api-versioning           (12.4s)
-  ✓ ADR-007-caching-strategy     (18.1s)
-  ⏳ ADR-022-rate-limiting… [▓▓▓░░░] ETA 22s
+  ✓ ADR-NNN-api-versioning           (12.4s)
+  ✓ ADR-NNN-caching-strategy     (18.1s)
+  ⏳ ADR-NNN-rate-limiting… [▓▓▓░░░] ETA 22s
 ```
 
 If any sidecar fails, Phase B does not run. Compile prints the aggregated failure summary and exits 1.
@@ -46,7 +46,7 @@ If any sidecar fails, Phase B does not run. Compile prints the aggregated failur
 
 ### Phase B — Merge (always)
 
-Reads every `<artifact>.edikt.yaml` under `docs/architecture/decisions/`, `docs/architecture/invariants/`, and `docs/guidelines/`. Validates against `templates/schemas/gov-sidecar.v2.schema.json`. Groups by topic. Renders the four `compile_schema_version: 3` output surfaces from the merged directive set with canonical serialization — the ambient core, per-topic files, `delivery-map.yaml`, and `manifest.yaml` (see [Output structure](#output-structure) below).
+Reads every `<artifact>.edikt.yaml` under the configured decisions directory, the configured invariants directory, and the configured guidelines directory. Validates against `templates/schemas/gov-sidecar.v3.schema.json`. Groups by topic. Renders the four `compile_schema_version: 3` output surfaces from the merged directive set with canonical serialization — the ambient core, per-topic files, `delivery-map.yaml`, and `manifest.yaml` (see [Output structure](#output-structure) below).
 
 Pure deterministic merge — no LLM, no `Task`/`Agent` dispatch, no shell-out. A static-analysis test (`tools/edikt/check/no-llm-in-merge.sh`) verifies that no LLM-dispatch symbol is reachable from the Phase B code path. The check runs in CI.
 
@@ -67,7 +67,7 @@ The `_fingerprint:` line in the YAML frontmatter of every `.claude/rules/governa
 - **Do not hand-edit or strip the line.** Doing so forces a full re-render of that topic file on the next compile (correctness preserved; performance degraded for one run).
 - **The field lives in the compiled topic file, not in the sidecar schema.** Sidecars carry source-of-truth content; the fingerprint is a derivation observable on the output side, which is where the determinism guarantee binds.
 - **The hash is canonicalized over the marshaled sidecar bytes.** Re-running compile with byte-equal input produces a byte-equal fingerprint.
-- **Why it's not in the sidecar:** the sidecar is human-reviewable structured data; embedding a hash of the rendered output in the input would couple the layers and break the "edikt does not write to inputs" rule.
+- **Why it's not in the sidecar:** the sidecar is human-reviewable structured data; embedding a hash of the rendered output in the input would couple the input and output layers. Compile can update sidecars for source resync or identity repair.
 
 If you see fingerprints differing across runs with no apparent input change, file an issue — that's a determinism break, which is a bug.
 
@@ -77,9 +77,9 @@ After Phase B succeeds, `gov compile` shells to `bin/edikt verify all` as a subp
 
 ```text
 Phase B done: 3 topic files rendered
-  + gov/ADR-001 — 4 passed, 0 failed, 0 skipped
-  + gov/ADR-007 — 2 passed, 0 failed, 1 skipped
-  + gov/INV-009 — 8 passed, 0 failed, 1 skipped
+  + gov/ADR-NNN — 4 passed, 0 failed, 0 skipped
+  + gov/ADR-NNN — 2 passed, 0 failed, 1 skipped
+  + gov/INV-NNN — 8 passed, 0 failed, 1 skipped
 
 summary: 39 sidecars (0 failing); 168 items: 14 passed, 0 failed, 0 timeout, 154 skipped
 ```
@@ -90,7 +90,7 @@ If any verify failed or timed out, `gov compile` says so and carries on:
 note: post-compile directive verify exited 1 — reported only; the compile is not failed by it. Phase-end review verifies.
 ```
 
-**This is reported, not enforced, and that is a deliberate demotion (ADR-083 f).** A directive's `verify:` is a shell command guessed from prose by an extractor and then run without judgement, which was never a fit gate for whether a compile is good; the phase-end reviewer is the one verification surface. The compile's exit code now answers only whether the render succeeded. If you were gating CI on `gov compile` catching a failing directive verify, gate on `bin/edikt verify` instead.
+**This is reported, not enforced, and that is a deliberate demotion.** A directive's `verify:` is a shell command guessed from prose by an extractor and then run without judgement, which was never a fit gate for whether a compile is good; the phase-end reviewer is the one verification surface. The compile's exit code now answers only whether the render succeeded. If you were gating CI on `gov compile` catching a failing directive verify, gate on `bin/edikt verify` instead.
 
 The post-merge verify is **skipped** in three cases:
 
@@ -105,8 +105,8 @@ Items declared without a `verify:` field are recorded as `skipped:operational` s
 `--check` (and its alias `--dry-run`) **never writes** — not a sidecar, not a rendered surface, not the trust store. It skips Phase A dispatch and Phase B. If any sidecar is stale it prints one `stale:` line per sidecar and exits 1:
 
 ```text
-  stale: ADR-001 — anchor drift, 2 anchor(s) mechanically repairable; not written (--check) — run edikt gov compile
-  stale: ADR-007 — directive[3].anchor[0]: quote not found at lines 52-53
+  stale: ADR-NNN — anchor drift, 2 anchor(s) mechanically repairable; not written (--check) — run edikt gov compile
+  stale: ADR-NNN — directive[3].anchor[0]: quote not found at lines 52-53
 error: 2 sidecar(s) stale — 1 mechanically repairable (run edikt gov compile), 1 need extraction (run /edikt:gov:compile in Claude Code)
 ```
 
@@ -115,6 +115,56 @@ Anchor drift that the deterministic autorepair can resolve still counts as stale
 `--trust` records the project in your user trust store, which is a write, so `--check --trust` and `--dry-run --trust` are refused with exit 2.
 
 CI gates run `--check`. Because `--check` never dispatches a subagent and never writes, it is deterministic and fast.
+
+### Per-record source review
+
+Alongside the body-drift summary, compile prints one actionable line per active
+record needing review, combining its reasons:
+
+```text
+<record-id> — body-drift, rule-source-missing — run /edikt:<kind>:compile <record-path>
+```
+
+Reasons can include `body-drift`, `rule-source-missing`, and
+`unmeasured-shifted` (no body baseline and a shifted quote). Read the source before
+running the indicated per-artifact compile. Body drift is advisory. Carried rules
+and quotes found twice or more produce a `rule-source-missing` warning; the warning
+alone does not make `--check` red. A non-carried quote found nowhere is stale and
+makes `--check` exit 1. Matching uses whitespace-normalised quotes, not old line
+positions alone.
+
+### Duplicate rule ids
+
+`rule-id-duplicate <rule-id>` means two entries in a sidecar share an identity.
+`--check` reports the collision and exits 1 without writing. A normal
+`edikt gov compile --skip-verify` repairs it deterministically: the first occurrence
+in YAML file order keeps its id, later occurrences receive unused ids, and the
+counters advance above every used value. Review each `renumbered <old-id> -> <new-id>`
+line and the sidecar diff. `rule-id-counter-low` is also repaired; do not lower a
+counter to reuse an old number.
+
+### edikt gov check-rules
+
+Usage: `edikt gov check-rules [project-root]`. This read-only, advisory report
+compares schema-3 automatic rules with their source wording and groups findings
+by record. It does not rewrite rules or approve their meaning.
+
+| Class | What it reports |
+|---|---|
+| `no-modal-source` | Directives without modal source wording outside the invariant Statement or ADR Decision section; aggregated per record. |
+| `polarity-flip` | Different negation counts in the rule and its quoted source. |
+| `modal-strength` | Different modal strength in the rule and source. |
+| `unsupported-qualifier` | An absolute qualifier such as “No exceptions.” without sufficient source support, or despite an exception. |
+| `dropped-marker` | A source scope marker such as “every”, “only”, “unless”, or “except” missing from the rule. |
+| `uncovered-modal-line` | A modal source sentence without a covering rule anchor in the scanned normative sections (or guideline body). |
+
+The final count line is `checked N rules in M records: F findings`. The rule
+count includes directives, prohibitions, and manual rules; manual rules contribute
+to the count but are not compared with source anchors. Multiple findings can name
+one automatic rule. Records that cannot be checked are named explicitly.
+Exit 0 means the report ran, even with findings; exit 2 means no readable v3 corpus
+was available or the corpus could not be read. Review findings against the prose;
+zero findings is not an approval of the rules.
 
 ### Concurrent compile
 
@@ -155,32 +205,29 @@ Shape:
 
 ### Sidecar reads (v0.6.0+)
 
-Each governance document (ADR, invariant, guideline) has a co-located `<artifact>.edikt.yaml` sidecar that holds its compiled directives. Compile reads only sidecars — never the prose `.md`:
+Each governance document (ADR, invariant, guideline) has a co-located `<artifact>.edikt.yaml` sidecar that holds its compiled directives. Rule content comes from sidecars; compile also reads the prose to locate source quotes and measure drift. For example:
 
 ```yaml
-# docs/architecture/decisions/ADR-008-redis-caching.edikt.yaml
-schema_version: 2
+schema_version: 3
+next_rule_seq: 2
+next_manual_seq: 1
 topic: cache
-path: ADR-008-redis-caching.md
+path: redis-cache.md
 signals: [cache, redis, ttl]
 directives:
-  - text: "Use allkeys-lru eviction policy for all Redis instances (ref: ADR-008)"
+  - id: GL-redis-cache.R1
+    text: "All Redis instances MUST use allkeys-lru eviction."
     source_excerpts:
       - line_start: 42
         line_end: 42
         quote: "All Redis instances MUST use allkeys-lru eviction."
-  - text: "Max key size: 1MB. Max TTL: 24h for data caches, 5min for ACL caches (ref: ADR-008)"
-    source_excerpts:
-      - line_start: 58
-        line_end: 59
-        quote: "Key size: max 1MB. TTL: 24h for data caches, 5min for ACL caches."
 ```
 
 Sidecar shape and lifecycle are documented under [Sidecar Architecture](/governance/sidecar). The per-artifact `:compile` commands and the `/edikt:gov:compile` Phase A regenerator both invoke the same locked `sidecar-extractor` agent in a forked subagent context — there is no cross-artifact bleed.
 
 ### Refusal on legacy in-body sentinels
 
-If a project still has legacy in-body `[edikt:directives:start]` blocks, compile exits non-zero with a single-line actionable error directing the user to `/edikt:upgrade` (or `edikt migrate sidecars`). There is no double-parser window — compile reads sidecars only. See [`/edikt:migrate sidecars`](/commands/migrate) for the two-phase migration.
+If a project still has legacy in-body `[edikt:directives:start]` blocks, compile refuses and exits non-zero. The remedy is [`/edikt:migrate`](/commands/migrate), which lifts the blocks, verifies nothing was dropped and recompiles. Both the slash command's one-line error and the binary's refusal name `/edikt:migrate`; the binary also names, for headless use, `edikt migrate lift --dry-run` followed by `--apply`. `/edikt:upgrade` only detects the blocks and points to `/edikt:migrate`. There is no double-parser window — compile reads sidecars only.
 
 ### Topic grouping
 
@@ -191,13 +238,13 @@ Directives from all sources are grouped by topic. All caching rules from differe
 1. **`paths:` frontmatter** — Claude Code auto-loads a topic file when editing a matching file. Platform-enforced, no reasoning step.
 2. **Skill-package selection** — a topic whose contributing sidecars declare no globs has no rules file to load, so it ships as `.claude/skills/edikt-<topic>/SKILL.md` and is selected by the task's language, before anything has been touched.
 
-Through v0.8.x there was a third: `bin/edikt hook match` read `directive-index.yaml` and matched the file being written against each directive's own glob, firing a PreToolUse refusal for `must` or PostToolUse `additionalContext` for `advisory`. That channel is retired (ADR-083). `delivery-map.yaml` keeps the routing record it needed — which directive governs which path, at which grade, through which surface — and nothing is injected as an edit lands.
+Through v0.8.x there was a third: `bin/edikt hook match` read `directive-index.yaml` and matched the file being written against each directive's own glob, firing a PreToolUse refusal for `must` or PostToolUse `additionalContext` for `advisory`. That channel is retired. `delivery-map.yaml` keeps the routing record it needed — which directive governs which path, at which grade, through which surface — and nothing is injected as an edit lands.
 
 There is no keyword-matched routing table in the current output (`compile_schema_version: 3`) — that mechanism was retired. See [How Governance Compiles](/governance/compile) for the full history.
 
 ## Output structure
 
-Phase B renders four surfaces under `.claude/rules/`, per `compile_schema_version: 3` (ADR-059):
+Phase B renders four surfaces under `.claude/rules/`, per `compile_schema_version: 3`:
 
 ```text
 .claude/rules/
@@ -214,8 +261,20 @@ A topic file carries every directive of its topic, so an empty `Directives`/`Pro
 ### Governance index (governance.md)
 
 The ambient core. Contains only:
+
 - Pathless-invariant canonical statements — the rules that hold everywhere, no exceptions, regardless of the file touched
+- The Retired Register
 - A one-line topic index (short task-language description per topic, no keywords)
+
+The **Retired Register** sits after **Non-Negotiable Constraints** in the
+always-loaded core. It points from superseded records to their recorded successors
+and carries unsuppressed, unscoped rejected-alternative prohibitions from accepted
+ADRs. Superseded records without a successor are reported for repair instead of
+receiving an incomplete pointer. This
+keeps retired choices visible before work begins without restoring their old
+active directives. It is generated from record lifecycle metadata and prohibitions;
+change the source through its lifecycle process and recompile rather than editing
+the register by hand.
 
 No routing table, no aggregate reminders, no verification checklist — those were retired with schema 2. See [How Governance Compiles](/governance/compile) for the full four-surface breakdown.
 
@@ -225,7 +284,7 @@ Each contains:
 - `paths:` frontmatter for auto-loading — the union of every contributing sidecar's declared globs
 - A `Directives`/`Prohibitions` region carrying every directive of the topic, `paths:`-scoped or not (empty only when the topic has none)
 - A hand-authored `ManualDirectives` region (may also be empty)
-- Always-present `Reminders` and `Verification Checklist` sections, scoped to that topic
+- A `Reminders` section only when a reminder adds to a rule; verification items stay in sidecars
 
 ### Delivery map (delivery-map.yaml) and manifest (manifest.yaml)
 
@@ -237,11 +296,11 @@ Each contains:
 ✅ Governance compiled
 
   governance/cache.md
-    ← ADR-008 (§Eviction, §TTL Strategy)
+    ← ADR-NNN (§Eviction, §TTL Strategy)
     ← guideline-database.md (§Caching)
 
   governance/database.md
-    ← ADR-003 (§Queries, §Migrations)
+    ← ADR-NNN (§Queries, §Migrations)
 
   ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
   5 ADRs + 2 invariants + 1 guideline
@@ -322,8 +381,7 @@ These two fields existed on the pre-v0.6.0 in-body sentinel block. They are **no
 At start, compile detects pre-v0.6.0 in-body `[edikt:directives:start]` blocks. If any are found in non-skip-list, non-fenced files, compile refuses with:
 
 ```text
-✗ Migration required.
-  Run /edikt:upgrade to migrate this project to v0.6.0 sidecar architecture.
+✗ Migration required. Run /edikt:migrate to lift each legacy block into a sidecar, verify, and recompile.
 ```
 
 There is no fallback to in-body sentinel parsing. v0.6.0 reads sidecars only. See [Sidecar Migration](/guides/sidecar-migration) for the walkthrough.

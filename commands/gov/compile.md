@@ -27,7 +27,7 @@ Compile accepted ADRs, active invariants, and team guidelines into topic-grouped
 
 This integer identifies the output format contract of this command. It is independent of edikt's marketing version.
 
-- `3` — the four-surface render. Ambient core (`governance.md`: pathless-invariant canonical statements plus a one-line topic index, no routing table, no aggregate reminder or verification sections), scoped topic files under `governance/`, and per-topic skill packages at `.claude/skills/edikt-<topic>/SKILL.md`. Accompanied by `manifest.yaml` listing every rendered surface with its SHA-256, and by `delivery-map.yaml`, the path->directive scope record (which directive governs which path, and which surface delivers it — it delivers nothing itself). The glob-keyed `directive-index.yaml` this version once rendered beside them is retired: edikt no longer injects rule text into a write in progress — only the ambient core and topic files deliver rules, and they deliver before any edit is attempted, never at the moment of the edit itself. A compile renders none and `edikt upgrade` removes a stale copy. No timestamps in any rendered surface. Current.
+- `3` — the four-surface render. Ambient core (`governance.md`: pathless-invariant canonical statements plus a topic index with imperative routes, no routing table, no aggregate reminder or verification sections), scoped topic files under `governance/`, and a skill package for every topic at `.claude/skills/edikt-<topic>/SKILL.md` (a pointer stub when the topic has a rules file, full content otherwise). Accompanied by `manifest.yaml` listing every rendered surface with its SHA-256, and by `delivery-map.yaml`, the path->directive scope record (which directive governs which path, and which surface delivers it — it delivers nothing itself). The glob-keyed `directive-index.yaml` this version once rendered beside them is retired: edikt no longer injects rule text into a write in progress — only the ambient core and topic files deliver rules, and they deliver before any edit is attempted, never at the moment of the edit itself. A compile renders none and `edikt upgrade` removes a stale copy. No timestamps in any rendered surface. Current.
 
 Bump this constant ONLY when the output structure changes in a way that older tooling cannot read. Prose updates, bug fixes, and new directives do NOT bump the schema. When bumped, write a new ADR to document the migration.
 
@@ -37,7 +37,7 @@ A project with no sidecars is in one of two states, and they need opposite remed
 
 | State | Signal | Remedy |
 |---|---|---|
-| **Pre-migration** | legacy `[edikt:directives:start]: #` blocks present in artifact bodies | refuse; direct the user to `/edikt:upgrade`, which runs `migrate sidecars` to lift them |
+| **Pre-migration** | legacy `[edikt:directives:start]: #` blocks present in artifact bodies | refuse; direct the user to `/edikt:migrate`, which lifts them (`/edikt:upgrade` only detects them and points there) |
 | **Never-initialised** | no sentinels anywhere — the artifacts predate edikt (hand-written ADRs, no edikt history) | bootstrap: extract a sidecar from each artifact's prose via the per-artifact `:compile` commands |
 
 Routing a never-initialised project to migration is a dead end: `migrate sidecars` finds nothing to lift, reports `0 sidecars to create` and exits 0, and compile still has no sidecars. That loop is what blocked adoption on existing codebases. The `edikt` binary makes the same distinction and bootstraps missing sidecars itself, so tier-1 and tier-2 agree on who handles this case.
@@ -75,13 +75,13 @@ All paths are resolved dynamically from `.edikt/config.yaml`. Defaults are never
     - If `PRECHECK_EXIT == 0` AND output contains `0 sidecars to create` — nothing to migrate, continue to Step 1. **This includes a project whose artifacts have no sidecars at all.** A `0 sidecars to create` result means there are no legacy sentinels to lift, NOT that the project is compiled. Missing sidecars are handled by step 12's bootstrap, not by migration — do not refuse here.
     - Otherwise — refuse with a single-line actionable error and exit 1:
       ```
-      ✗ Migration required. Run /edikt:upgrade to migrate this project to v0.6.0 sidecar architecture.
+      ✗ Migration required. Run /edikt:migrate to lift each legacy block into a sidecar, verify, and recompile.
       ```
-      Do NOT print the dry-run plan here — `/edikt:upgrade` shows it. Keep this gate's output to one line so CI logs stay readable.
+      Do NOT print the dry-run plan here — `/edikt:migrate` shows it. Keep this gate's output to one line so CI logs stay readable.
 
     NEVER fall back to in-body sentinel parsing. The pre-flight gate is the only path for legacy projects.
 
-    NEVER send a user to `/edikt:upgrade` or `migrate sidecars` when the dry-run reported `0 sidecars to create`. Migration has nothing to do in that case; it exits 0 without acting, and the user lands back here with the same refusal. That loop is the reason this gate is scoped to sentinel presence alone.
+    NEVER send a user to `/edikt:migrate`, `/edikt:upgrade` or `migrate sidecars` when the dry-run reported `0 sidecars to create`. Migration has nothing to do in that case; it exits 0 without acting, and the user lands back here with the same refusal. That loop is the reason this gate is scoped to sentinel presence alone.
 
 0b. If `--json` is in `$ARGUMENTS`, output only the JSON format at the end — no progress indicators, no emoji, no prose.
 
@@ -117,8 +117,8 @@ All paths are resolved dynamically from `.edikt/config.yaml`. Defaults are never
     - **`directives[]`** — auto-extracted by `/edikt:<artifact>:compile` from the source body. Each entry has `text` and `source_excerpts[]` (an ordered array of 1..N anchors).
     - **`manual_directives[]`** — user-authored rules. Optional (defaults to `[]`). Preserved across sidecar regenerations. Always included in the effective rule set.
     - **`suppressed_directives[]`** — auto directives the user rejected. Optional (defaults to `[]`). Preserved across sidecar regenerations. Subtracted from `directives` at compile time.
-    - **`reminders[]`** — pre-action reminders. Optional. Rendered per topic — into the topic file or skill package.
-    - **`verification[]`** — verification checklist items. Optional. Rendered per topic — into the topic file or skill package.
+    - **`reminders[]`** — pre-action reminders. Optional. Rendered per topic only where they add to a rule — into the topic file or skill package.
+    - **`verification[]`** — verification items. Optional. Retained in sidecars for verification tooling and scoring; omitted from topic files and skill packages.
     - **`topic`** — the topic key for grouping (e.g., `ai`, `backend`, `privacy`).
     - **`signals[]`** — routing keywords retained for search and for the benchmark's attack corpus. They no longer render a routing table: topic routing is the registry description.
 
@@ -222,6 +222,24 @@ All paths are resolved dynamically from `.edikt/config.yaml`. Defaults are never
     | 7 | restore has not run | run Step A3, then A4 again |
 
     Exit 1 and exit 5 differ only in whether anything is still owed a retry, and treating 5 as 1 is an unbounded loop that looks like progress.
+
+    **When a round ends without a passing write** (diverged, attempts used up, or
+    the user stops), stop and report each failing item's recovery path. Its
+    pre-dispatch sidecar, including rule ids, approvals and verify commands, is
+    in `.edikt/state/phasea/<plan_id>.pins/<item_id>.yaml`. If restore quarantined
+    the write, the live sidecar path is empty until that pin is copied back.
+    Show the exact recovery command, substituting the validated plan's
+    `plan_id`, `item_id` and `expected_output.path`:
+
+    ```bash
+    cp -- ".edikt/state/phasea/<plan_id>.pins/<item_id>.yaml" "<expected_output.path>"
+    ```
+
+    Name a missing or unreadable pin instead of promising recovery from it.
+    Copying the pin back recovers the prior sidecar; it is not a passing
+    extraction. Do not copy it back during a retry or verify the recovered
+    bytes against this plan. After recovery, re-request the artifact with its
+    per-artifact compile command. Do not proceed to Phase B on a failed round.
 
     #### A4-bis. Re-dispatch as a CORRECTION PASS, never as a bare re-run
 
@@ -487,13 +505,18 @@ EDIKT_INVOKER=/edikt:gov:compile edikt gov gitignore-bootstrap --project-root "$
 
     ## Topics
 
-    Everything else is scoped. Each line says when a task needs that topic; read
-    the named file when it matches what you are about to do.
+    Everything else is scoped. Each line says when a task needs that topic, and
+    where to read it.
 
-    - **{topic}** — {approved registry description from .edikt/topics.yaml}
+    - **{topic}** — {approved registry description, else the record-derived label}
+      Before you plan, create or edit anything under `{pattern or root}`, read `.claude/rules/governance/{topic}.md`.
     ```
 
-    Never render a routing table here, and never invent a description — an unapproved topic shows as pending.
+    A skill-only topic's route is: `Before you plan or change anything this covers, load the edikt-<topic> skill (.claude/skills/edikt-<topic>/SKILL.md); this topic has no rules file.` Render the skill name and path in backticks.
+
+    Close the index with: "Scoped rules load when you read a file they cover; each line above says what to read before that."
+
+    Never render a routing table here or invent a registry description. An unapproved topic uses `Rules from <ids>: <title>`: active record ids sorted lexically and joined by `, `, then the first record's frontmatter title or first `# ` heading, keeping its id prefix as written. Ignore queued drafts; compile still reports the pending approval count.
 
     **A description is capped at 160 characters** (`topicregistry.MaxDescriptionChars`,
     and `maxLength` in `topic-registry.v1.schema.json`). Over-length is refused with

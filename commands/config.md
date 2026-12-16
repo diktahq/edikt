@@ -1,6 +1,8 @@
 ---
 name: config
 description: "View and modify edikt project configuration"
+tier_2_dependency: "edikt"
+on_absent: skip-with-warning
 effort: low
 allowed-tools:
   - Read
@@ -35,6 +37,34 @@ No edikt config found. Run /edikt:init to set up this project.
 ```
 And stop.
 
+### Review configuration
+
+Review keys are read from the committed config at the diff base. Defaults are
+`review.mode: standard`, `review.rounds: 2` (1-5), and
+`review.budget_tokens: 150000` (positive integer). An absent review block enables
+standard mode. A working-tree or HEAD edit never changes the active review;
+the change must reach the diff base. A base with no config or an empty-tree
+base uses defaults. Standard sends back must findings and surfaces should
+findings; off launches nothing and exits 0.
+
+`edikt review set-mode <standard|off>` is the owner's terminal command, refuses
+non-terminal stdin, and writes `.edikt/state/review/mode`. That local override
+wins over the base config. Do not run it on the owner's behalf. Config edits
+here change the committed team preference only after it reaches the diff base.
+
+`review.loop: standard|off` governs only journey 3: a worktree with an explicit
+lane, or the launcher with an explicit lane. Absent follows the effective
+`review.mode`; present wins in either direction. The owner can set its separate
+state with `edikt review set-mode <standard|off> --scope loop`, which requires a
+terminal and writes `.edikt/state/review/mode-loop`. CI ignores owner state.
+An invalid loop value exits 21. Loop off is unreviewed, never clean.
+
+When showing config, run `EDIKT_INVOKER=/edikt:config edikt review config` if the
+binary is available and display its output verbatim (both effective values and
+winning sources: base config, owner state or default; absent loop names the
+review.mode source). On absence or failure, show active review modes as unmeasured
+with the diagnostic; never infer them from the working-tree config.
+
 ### No argument — Show all config
 
 Read `.edikt/config.yaml`. Output every section with current values and defaults:
@@ -45,6 +75,13 @@ edikt config — {project_name or repo directory name}
  VERSION
  ──────
  edikt_version: {value}
+
+ PLATFORMS
+ ─────────
+ platforms: {value}                  (default: [claude])
+ agents_md.max_block_bytes: {value}   (default: 16384)
+ codex.hooks.enabled: {true|false}    (default: false)
+ codex.review.route: {value}          (default: auto)
 
  PATHS
  ─────
@@ -88,7 +125,8 @@ edikt config — {project_name or repo directory name}
 
  AGENTS
  ──────
- custom: {list or none}
+ custom:   {list or none}
+ declined: {list or none}
 
  GATES
  ─────
@@ -171,8 +209,17 @@ Run /edikt:config to see all available keys.
    ```
 
 **Special validation rules:**
+- `codex.hooks.enabled`: accept only literal `true` or `false`. For this key,
+  replace steps 4–6 with the tier-2 setter below; never edit the key directly.
+- `codex.review.route`: Must be `auto`, `subagent` or `launcher`; an absent key means `auto`.
 - `edikt_version`: NEVER allow setting this directly. Output: `edikt_version is managed by /edikt:init and /edikt:upgrade. Do not set it manually.`
 - `paths.*`: Validate the directory exists (warn if it doesn't, but allow — init may create it later)
+- `platforms`: Must be a list containing `claude`, with optional `codex`; reject unknown values. An absent key defaults to `[claude]`.
+- `agents_md.max_block_bytes`: Must be a positive integer. Compile fails if the managed block exceeds this byte limit rather than cutting the block.
+- `review.loop`: Must be `standard` or `off`; absent follows `review.mode`; writes team config only.
+- `review.mode`: Must be `standard` or `off`; this writes team config for the diff base, never the local mode override.
+- `review.rounds`: Must be an integer from 1 to 5.
+- `review.budget_tokens`: Must be a positive integer.
 - `features.*`: Must be `true` or `false`
 - `artifacts.database.default_type`: Must be one of `sql | document | key-value | mixed | auto`
 - `artifacts.versions.openapi`: Must match pattern `N.N.N`
@@ -185,6 +232,14 @@ Run /edikt:config to see all available keys.
 | Key | Default | Valid values | Used by | Description |
 |-----|---------|-------------|---------|-------------|
 | `edikt_version` | — | *(read-only)* | init, doctor, upgrade | Project's edikt version |
+| `platforms` | `[claude]` | list of `claude`, `codex`; `claude` required | gov compile, doctor | Delivery platforms; adding `codex` generates the root `AGENTS.md` block and `.agents/skills/`, which must be committed |
+| `codex.hooks.enabled` | `false` | `true`, `false` | init, gov compile, doctor | Explicit project opt-in to interactive Codex hooks; compile also requires `codex` in `platforms` |
+| `codex.review.route` | `auto` | `auto`, `subagent`, `launcher` | gov compile, doctor, review | How a Codex session starts the governance review. `launcher` starts a separate review process; `subagent` has the session spawn the generated `edikt-reviewer` agent. `auto` currently resolves to the launcher: no Codex version is recorded as confirmed for fresh-context review. Choosing `subagent` does not establish that the reviewer starts from a fresh context. An unattended run (including CI), or a review not running in Codex, uses the launcher whatever this key says. Without `codex` in `platforms`, compile uses the launcher and removes the reviewer agent definition it generated |
+| `agents_md.max_block_bytes` | `16384` | positive integer | gov compile | Maximum managed `AGENTS.md` block size in bytes; compile fails rather than cutting an oversized block |
+| `review.mode` | `standard` | `standard`, `off` | review | Mode from committed config at the diff base; owner terminal override wins |
+| `review.loop` | follows `review.mode` | `standard`, `off` | review | Loop route only; base config then owner mode-loop override |
+| `review.rounds` | `2` | integer 1-5 | review | Maximum review rounds |
+| `review.budget_tokens` | `150000` | positive integer | review | Estimated input token budget |
 | `base` | `docs` | any path | all commands | Base directory for governance artifacts |
 | `paths.decisions` | `docs/architecture/decisions` | any path | adr:new, compile, doctor | ADR directory |
 | `paths.invariants` | `docs/architecture/invariants` | any path | invariant:new, compile, doctor | Invariant Records directory |
@@ -217,11 +272,32 @@ Run /edikt:config to see all available keys.
 | `evaluator.phase-end` | `true` | `true`, `false` | plan (phase evaluation) | Phase-end evaluation after phases complete |
 | `evaluator.mode` | `headless` | `headless`, `subagent` | plan, evaluator agent | Execution mode — headless (separate claude -p) or subagent (forked in session) |
 | `evaluator.max-attempts` | `5` | positive integer | plan | Max phase retries before marking phase as stuck |
-| `evaluator.model` | `sonnet` | `sonnet`, `opus`, `haiku` | plan (headless mode) | Model for headless evaluator invocation |
+| `evaluator.model` | `inherit` | `inherit` or a supported evaluator model | plan (headless mode) | Omit the model flag to use the host default unless explicitly configured |
+| `defaults.plan_model` | unset | explicit model supported by the selected host | plan | Leave unset for session inheritance |
 | `extractor.model` | `inherit` | `inherit`, or any value passing shape validation | gov compile (Phase A) | Sidecar-extractor's frontmatter model; `inherit` means no `model:` key — the subagent inherits the dispatching session's model |
-| `agents.custom` | `[]` | list of agent slugs | upgrade | Agents to skip on upgrade |
+| `agents.custom` | `[]` | list of agent slugs | upgrade, doctor | Agents you customised: the file exists and upgrade never overwrites it |
+| `agents.declined` | `[]` | list of agent slugs | upgrade, doctor | Optional agents you turned down: not installed, not offered again on upgrade. `/edikt:agents add` removes the slug |
 | `gates.<agent>` | `critical` | `critical`, `warning`, `info` | SubagentStop hook | Severity threshold for the named agent gate. `critical` = block on critical only; `warning` = block on warning and above; `info` = block on any finding |
 | `gates.default` | `critical` | `critical`, `warning`, `info` | SubagentStop hook | Fallback threshold for agents not individually configured |
+
+### Set Codex hooks either way
+
+Check `command -v edikt` before calling the setter. If absent, warn `edikt binary
+not found; install the edikt helper to set codex.hooks.enabled` and stop this
+operation without writing. After validating the requested boolean, run exactly
+the matching command:
+
+```bash
+EDIKT_INVOKER=/edikt:config edikt config codex-hooks set true
+EDIKT_INVOKER=/edikt:config edikt config codex-hooks set false
+```
+
+Run one, never both. Consume only the exit code and show diagnostics verbatim;
+report a change only on exit 0. The setter atomically changes only the project
+key while preserving the rest of `.edikt/config.yaml`. It never writes the
+Codex home or grants trust. Enabling hooks adds a folder-trust prompt and a
+hook-trust prompt in Codex; the human must answer those there. Run
+`/edikt:gov:compile` to apply the setting to generated project hooks.
 
 ---
 

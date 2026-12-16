@@ -297,11 +297,10 @@ func (c *CoverageReport) OK() bool {
 // registry field records.
 func f074Hooks() map[string]string {
 	return map[string]string{
-		"worktree-create": "governance copy is the only observable on a healthy run",
-		"task-created":    "ledger entry is the only observable on a healthy run",
-		"event-log":       "JSONL append is the only observable on a healthy run",
-		"session-start":   "truncates $HOME/.edikt/gate-overrides.jsonl and rotates the signals log",
-		"session-end":     "appends to $HOME/.edikt/",
+		"task-created":  "ledger entry is the only observable on a healthy run",
+		"event-log":     "JSONL append is the only observable on a healthy run",
+		"session-start": "truncates $HOME/.edikt/gate-overrides.jsonl and rotates the signals log",
+		"session-end":   "appends to $HOME/.edikt/",
 	}
 }
 
@@ -366,7 +365,7 @@ func payloadCarriesPath(row RegistryRow) bool {
 		return false
 	}
 	switch ev {
-	case "PreToolUse", "PostToolUse", "FileChanged", "WorktreeCreate", "WorktreeRemove", "CwdChanged":
+	case "PreToolUse", "PostToolUse", "FileChanged", "CwdChanged":
 		return true
 	}
 	return false

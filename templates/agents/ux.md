@@ -52,6 +52,10 @@ Before starting any task, state what lens you're applying and what you'll focus 
 - Accessibility assessments with WCAG references
 - Design critique and improvement suggestions
 
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
+
 ---
 
 REMEMBER: Users don't read interfaces, they scan and guess. If the happy path requires reading, it will fail in production. Design for the user who is distracted, in a hurry, and making their third attempt.

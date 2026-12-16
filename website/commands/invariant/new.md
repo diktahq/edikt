@@ -71,7 +71,7 @@ The default template produces:
 ## Enforcement     ← at least one mechanism (required)
 ```
 
-The `## Statement` section is what the extractor reads. Write it with absolute language ("every", "all", "never") — these trigger the "No exceptions." reinforcement in compiled directives. See [Writing good invariants](/governance/writing-invariants) for the full guide. In v0.6.0+ the prose template carries no in-body directives block — the generated directives land in the sibling sidecar shown under [Output](#output-v060).
+The `## Statement` section is what the extractor reads. Write it with absolute language ("every", "all", "never") — these trigger the "No exceptions." reinforcement in compiled directives. See [Writing good invariants](/governance/writing-invariants) for the full guide. In v0.6.0+ the prose template carries no in-body directives block — the generated directives land in the sibling sidecar shown under [Output](#output-v0-6-0).
 
 ## Output (v0.6.0)
 

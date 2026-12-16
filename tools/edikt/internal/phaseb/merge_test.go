@@ -229,7 +229,7 @@ func TestMerge_FingerprintEmbeddedInFrontmatter(t *testing.T) {
 		t.Errorf("topic file missing _fingerprint frontmatter:\n%s", string(body))
 	}
 
-	want := TopicRenderFingerprint([]*sidecar.Sidecar{pairs[0].Sidecar}, "")
+	want := TopicRenderFingerprint([]*sidecar.Sidecar{pairs[0].Sidecar}, "Rules from ADR-001: placeholder")
 	if !contains(body, want) {
 		t.Errorf("fingerprint %s not present in topic file:\n%s", want, string(body))
 	}
@@ -375,8 +375,8 @@ func TestMerge_INVOnlyTopicNotWritten(t *testing.T) {
 }
 
 // TestMerge_RemindersAndVerificationAggregated pins the reminders/verification
-// fix: items from all sidecars (ADRs and INVs) must appear in governance.md
-// and must be empty when no sidecars provide them.
+// contract: non-restating reminders reach writer surfaces; verification stays
+// in the original sidecars and never renders on writer surfaces.
 func TestMerge_RemindersAndVerificationAggregated(t *testing.T) {
 	root := t.TempDir()
 
@@ -461,13 +461,7 @@ func TestMerge_RemindersAndVerificationAggregated(t *testing.T) {
 		t.Error("ADR verification item must NOT be in governance.md")
 	}
 
-	// THE CONSERVATION CHECK (BRAIN-002 §7.10). A split is a claim that
-	// nothing was lost, and the only way to check that claim is to count both
-	// sides. Without this block, "ADR content is not in governance.md" passes
-	// IDENTICALLY whether the content moved or was DROPPED — which is exactly
-	// what happened on the first cut of this change: 335 lines left
-	// governance.md, 95 landed nowhere, totals went 1168 -> 1073, and every
-	// test passed. It was caught by accounting, not by an assertion.
+	// Reminders still render; verification remains in sidecars only.
 	topics, err := filepath.Glob(filepath.Join(root, ".claude", "rules", "governance", "*.md"))
 	if err != nil || len(topics) == 0 {
 		t.Fatalf("no topic files rendered: %v", err)
@@ -488,8 +482,71 @@ func TestMerge_RemindersAndVerificationAggregated(t *testing.T) {
 	if !foundReminder {
 		t.Error("ADR reminder left governance.md but landed in no topic file — content was DROPPED")
 	}
-	if !foundVerify {
-		t.Error("ADR verification item left governance.md but landed in no topic file — content was DROPPED")
+	if foundVerify || contains(skill, "[ ] ADR-001 handler accepts only AI client") {
+		t.Error("verification item must not render on any writer surface")
+	}
+	if len(adrPair.Sidecar.Verification) != 1 || adrPair.Sidecar.Verification[0].Text != "[ ] ADR-001 handler accepts only AI client (ref: ADR-001)" {
+		t.Error("ADR sidecar verification changed")
+	}
+}
+
+// TestMerge_PathlessInvariantVerificationReachesTopic keeps its name for history.
+// Verification now stays in sidecars for both scoped and skill-only topics.
+func TestMerge_PathlessInvariantVerificationReachesTopic(t *testing.T) {
+	for _, scoped := range []bool{false, true} {
+		name := "skill-only"
+		if scoped {
+			name = "topic-file"
+		}
+		t.Run(name, func(t *testing.T) {
+			root := t.TempDir()
+			items := []string{
+				"[ ] Check immutable decisions remain unchanged (ref: INV-001)",
+				"[ ] Check amendments use a new decision (ref: INV-001)",
+			}
+			inv := mkINVPair(t, root, "INV-001-test", "lifecycle", []sidecar.Directive{
+				{Text: "Decisions MUST remain immutable. (ref: INV-001)", SourceExcerpt: sidecar.SourceExcerpt{LineStart: 1, LineEnd: 1, Quote: "x"}},
+			}, nil, items)
+			adr := mkPair(t, root, "ADR-001-test", "lifecycle", []sidecar.Directive{
+				{Text: "Record a new decision. (ref: ADR-001)", SourceExcerpt: sidecar.SourceExcerpt{LineStart: 1, LineEnd: 1, Quote: "x"}},
+			})
+			if !scoped {
+				adr.Sidecar.Paths = nil
+			}
+			pairs := []sidecar.Pair{inv, adr}
+			if _, err := Merge(root, pairs, Options{}); err != nil {
+				t.Fatalf("Merge: %v", err)
+			}
+			core := mustRead(t, filepath.Join(root, ".claude", "rules", "governance.md"))
+			skill := mustRead(t, filepath.Join(root, ".claude", "skills", "edikt-lifecycle", "SKILL.md"))
+			topicPath := filepath.Join(root, ".claude", "rules", "governance", "lifecycle.md")
+			destination := skill
+			if scoped {
+				destination = mustRead(t, topicPath)
+			} else if _, err := os.Stat(topicPath); !os.IsNotExist(err) {
+				t.Fatalf("skill-only topic must have no topic file; stat: %v", err)
+			}
+			if strings.Contains(destination, "## Verification Checklist") {
+				t.Errorf("%s must not render a verification checklist", name)
+			}
+			if len(inv.Sidecar.Verification) != len(items) {
+				t.Fatal("sidecar verification count changed")
+			}
+			for i, item := range items {
+				if inv.Sidecar.Verification[i].Text != item {
+					t.Errorf("sidecar verification changed: %s", item)
+				}
+				if strings.Contains(destination, item) {
+					t.Errorf("%s must not carry the verification item: %s", name, item)
+				}
+				if strings.Contains(core, item) {
+					t.Errorf("verification leaked into always-loaded core: %s", item)
+				}
+				if scoped && strings.Contains(skill, item) {
+					t.Errorf("topic-file verification duplicated in pointer skill: %s", item)
+				}
+			}
+		})
 	}
 }
 
@@ -676,5 +733,114 @@ func TestMerge_TopicsNewlyUnreachable_OmitsAlreadyUnreachable(t *testing.T) {
 			t.Fatalf("a topic that never had a tier-2 file (fresh clone) was reported as a reachability "+
 				"REGRESSION — false alarm on the common case: %v", res.TopicsNewlyUnreachable)
 		}
+	}
+}
+
+// TestMerge_ScopedInvariantStaysInAmbientCore pins decision 16 (BRAIN-021,
+// SR-001 / SPEC-018): every active invariant's canonical statement is in the
+// always-loaded core, whether or not it declares `paths:`. 18 of 21
+// invariants were once absent from the core for carrying paths; nothing
+// tested the fix.
+//
+// MUTATION CHECK (done once by the implementer, not left in the tree):
+// restoring `&& len(p.Sidecar.Paths) == 0` on the
+// `if strings.HasPrefix(p.ArtifactID, "INV-") {` line in merge.go makes this
+// test fail naming INV-101: Merge itself errors with "delivery assertion failed -
+// 1 effective rule(s) reach no rendered surface ... INV-101 [directive]".
+// Both assertions bite: Merge's delivery assertion errors first, and the
+// core's Non-Negotiable Constraints check below fails too if Merge is allowed
+// to proceed.
+func TestMerge_ScopedInvariantStaysInAmbientCore(t *testing.T) {
+	root := t.TempDir()
+
+	pathless := mkINVPair(t, root, "INV-100-pathless", "arch", []sidecar.Directive{
+		{Text: "Pathless invariant MUST hold. (ref: INV-100)", SourceExcerpt: sidecar.SourceExcerpt{LineStart: 1, LineEnd: 1, Quote: "x"}},
+	}, nil, nil)
+	pathless.ArtifactID = "INV-100"
+	pathless.Sidecar.Paths = nil
+
+	scoped := mkINVPair(t, root, "INV-101-scoped", "arch", []sidecar.Directive{
+		{Text: "Scoped invariant MUST hold. (ref: INV-101)", SourceExcerpt: sidecar.SourceExcerpt{LineStart: 1, LineEnd: 1, Quote: "y"}},
+	}, nil, nil)
+	scoped.ArtifactID = "INV-101"
+	scoped.Sidecar.Paths = []string{"src/**"}
+
+	if _, err := Merge(root, []sidecar.Pair{pathless, scoped}, Options{
+		CompiledAt: "2026-10-30T00:00:00Z", CompilerVersion: "0.6.0-test",
+	}); err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+
+	core := readFileString(t, filepath.Join(root, ".claude", "rules", "governance.md"))
+	_, constraints, ok := strings.Cut(core, "## Non-Negotiable Constraints")
+	if !ok {
+		t.Fatalf("core has no Non-Negotiable Constraints section:\n%s", core)
+	}
+	if next := strings.Index(constraints, "\n## "); next >= 0 {
+		constraints = constraints[:next]
+	}
+	for id, text := range map[string]string{
+		"INV-100": "Pathless invariant MUST hold.",
+		"INV-101": "Scoped invariant MUST hold.",
+	} {
+		if !strings.Contains(constraints, text) {
+			t.Errorf("%s canonical statement missing from the ambient core's Non-Negotiable Constraints:\n%s", id, constraints)
+		}
+	}
+
+	// Additive layers: the scoped invariant ALSO reaches its topic file. An
+	// invariant's directive text never renders into a topic file (see
+	// TestMerge_INVDirectivesNotInTopicFiles), so what the topic file carries
+	// is the invariant's scope and its provenance: its glob and its id in the
+	// sources header. Both vanish if the invariant stops contributing there.
+	topic := readFileString(t, filepath.Join(root, ".claude", "rules", "governance", "arch.md"))
+	if !strings.Contains(topic, `- "src/**"`) {
+		t.Errorf("INV-101's glob missing from its topic file's paths (the layers are additive):\n%s", topic)
+	}
+	if !strings.Contains(topic, "<!-- sources: INV-100, INV-101 -->") {
+		t.Errorf("INV-101 missing from its topic file's sources header:\n%s", topic)
+	}
+}
+
+// TestMerge_SuppressedFirstDirectiveSkipsToNext pins the suppression skip in
+// the ambient-core canonical-statement branch: when an invariant's FIRST
+// directive is suppressed, the core carries the next one, not nothing and not
+// the suppressed one. Suppressing the SECOND directive (see
+// TestSuppressedDirectives_AppliedToInvariantsToo) cannot see this skip,
+// because the `break` after the first append already excludes it.
+//
+// MUTATION CHECK (done once, not left in the tree): changing the condition in
+// merge.go to `if _, isSuppressed := suppressed[d.Text]; isSuppressed && false {`
+// makes this test fail by name (Merge itself errors with "delivery assertion failed - 1 effective rule(s) reach no rendered surface ... INV-102 [directive] Second MUST hold.").
+func TestMerge_SuppressedFirstDirectiveSkipsToNext(t *testing.T) {
+	root := t.TempDir()
+
+	pair := mkINVPair(t, root, "INV-102-pair", "arch", []sidecar.Directive{
+		{Text: "First MUST hold. (ref: INV-102)", SourceExcerpt: sidecar.SourceExcerpt{LineStart: 1, LineEnd: 1, Quote: "a"}},
+		{Text: "Second MUST hold. (ref: INV-102)", SourceExcerpt: sidecar.SourceExcerpt{LineStart: 2, LineEnd: 2, Quote: "b"}},
+	}, nil, nil)
+	pair.ArtifactID = "INV-102"
+	pair.Sidecar.Paths = nil
+	pair.Sidecar.SuppressedDirectives = []string{"First MUST hold. (ref: INV-102)"}
+
+	if _, err := Merge(root, []sidecar.Pair{pair}, Options{
+		CompiledAt: "2026-10-30T00:00:00Z", CompilerVersion: "0.6.0-test",
+	}); err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+
+	core := readFileString(t, filepath.Join(root, ".claude", "rules", "governance.md"))
+	_, constraints, ok := strings.Cut(core, "## Non-Negotiable Constraints")
+	if !ok {
+		t.Fatalf("core has no Non-Negotiable Constraints section:\n%s", core)
+	}
+	if next := strings.Index(constraints, "\n## "); next >= 0 {
+		constraints = constraints[:next]
+	}
+	if !strings.Contains(constraints, "Second MUST hold.") {
+		t.Errorf("suppressed first directive did not skip to the next: Second missing from the core:\n%s", constraints)
+	}
+	if strings.Contains(constraints, "First MUST hold.") {
+		t.Errorf("suppressed directive leaked into the ambient core:\n%s", constraints)
 	}
 }

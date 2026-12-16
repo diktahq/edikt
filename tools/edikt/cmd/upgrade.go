@@ -123,6 +123,12 @@ If already up-to-date, reports so and exits 0.`,
 			return errors.New(msg)
 		}
 
+		// Only gate a payload this invocation would install. An already-current
+		// payload needs no upgrade, even when the running binary is older.
+		if reason, msg := upgradeBinaryGate(Version, latestV, runningBinaryInstallMethod(ediktRoot)); reason != refusalNone {
+			return errors.New(msg)
+		}
+
 		fmt.Printf("upgrade: v%s → v%s\n", currentV, latestV)
 
 		if upgradeDryRun {
@@ -197,7 +203,7 @@ If already up-to-date, reports so and exits 0.`,
 
 // ── EVERY REFUSAL NAMES ITS MECHANISM ───────────────────────────────────────
 //
-// FOUR independent mechanisms refuse an `edikt upgrade`, and a test asserting
+// Independent mechanisms refuse an `edikt upgrade`, and a test asserting
 // only a non-zero exit cannot tell them apart. That matters concretely: delete
 // isDevLinked — the one that reads the SYMLINK rather than a version string,
 // and the only INV-014-correct guard among them — and a dev install is still  edikt-guard:allow
@@ -229,7 +235,22 @@ const (
 	// whether performing it would destroy something that cannot be fetched
 	// again (SR-002, ruling SSP-004).
 	refusalLocalPayload upgradeRefusal = "local-payload"
+	// refusalBinaryTooOld — payload upgrades never replace the running binary.
+	refusalBinaryTooOld upgradeRefusal = "binary-too-old"
 )
+
+// upgradeBinaryGate refuses a target release the running binary predates.
+// Dev builds have no release ordering and remain eligible for payload upgrades.
+func upgradeBinaryGate(binaryV, targetV, method string) (upgradeRefusal, string) {
+	if versioncmp.Compare(binaryV, targetV) != versioncmp.RightNewer {
+		return refusalNone, ""
+	}
+	msg := fmt.Sprintf("edikt binary %s is older than target release %s; upgrade the binary (%s), then re-run edikt upgrade", binaryV, targetV, binaryUpgradeRemedy(targetV, method))
+	if method == "homebrew" {
+		msg += homebrewTapLagMessage
+	}
+	return refusalBinaryTooOld, msg
+}
 
 // upgradeDevLinkGate refuses when `current` resolves into versions/dev.
 //
@@ -281,11 +302,18 @@ func upgradeVersionGate(currentV, latestV string) (upgradeRefusal, string) {
 				"the ordering and the version gate", currentV, latestV)
 	}
 
+	// A release comparison can ignore build metadata. Installer URLs and
+	// payload paths must be safe in their entirety.
+	command := pinnedInstallerCommand(latestV)
+	if command == "" {
+		return refusalNotComparable, "invalid target release or installer repository"
+	}
+
 	// Reject cross-major upgrades.
 	if lat.Major != cur.Major {
 		return refusalCrossMajor, fmt.Sprintf(
-			"major upgrade detected (current v%s, latest v%s) — run: curl -fsSL %s/v%s/install.sh | bash",
-			currentV, latestV, releaseBase(), latestV)
+			"major upgrade detected (current v%s, latest v%s) — run: %s",
+			currentV, latestV, command)
 	}
 
 	// Reject upgrades that skip a minor line (SPEC-015 SP-006). The
@@ -310,7 +338,7 @@ func upgradeVersionGate(currentV, latestV string) (upgradeRefusal, string) {
 			"direct upgrade from v%s to v%s skips a minor line — "+
 				"edikt only supports direct upgrade from the immediately prior line.\n"+
 				"Step through the intermediate release first, or run:\n"+
-				"  curl -fsSL %s/v%s/install.sh | bash", currentV, latestV, releaseBase(), latestV)
+				"  %s", currentV, latestV, command)
 	}
 
 	return refusalNone, ""
@@ -473,7 +501,13 @@ func downloadAndInstall(ediktRoot, tag, norm string) error {
 	// nothing.
 	payloadName := fmt.Sprintf("edikt-payload-%s.tar.gz", tag)
 
-	if envSHA := os.Getenv("EDIKT_INSTALL_SHA256"); envSHA != "" {
+	if ownerSigned(tag) {
+		if err := verifyOwnerPayload(stagingDir, tag, payloadName, observed); err != nil {
+			cleanup()
+			return fmt.Errorf("owner-signed release verification failed: %w", err)
+		}
+		fmt.Fprintf(os.Stderr, "  verified owner signature and checksum for %s\n", payloadName)
+	} else if envSHA := os.Getenv("EDIKT_INSTALL_SHA256"); envSHA != "" {
 		// An explicit operator-supplied pin outranks the release document.
 		if observed != envSHA {
 			cleanup()

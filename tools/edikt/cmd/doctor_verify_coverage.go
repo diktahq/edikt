@@ -149,6 +149,8 @@ func runVerifyCoverageChecks(projectRoot string, w io.Writer) (errs, warns int, 
 			case verify.StatusFailed, verify.StatusTimeout:
 				fail++
 				failing++
+			case verify.StatusUnmeasured, verify.StatusUnmeasuredNoCommand, verify.StatusUnmeasuredNoTests:
+				skipped++
 			default:
 				skipped++
 			}

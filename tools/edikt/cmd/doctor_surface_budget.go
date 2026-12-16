@@ -35,13 +35,13 @@ import (
 // coreTokenTarget is SPEC-011 AC-007-1's ambient budget and the documented
 // default for compile.ambient-token-ceiling.
 //
-// A NOTE ON WHICH BUDGET THIS IS. edikt-dev overrode
-// compile.ambient-token-ceiling to 7000, and test-ambient-budget.sh measures
-// the WHOLE ambient set against it (CLAUDE.md, the core, and everything else
-// always loaded) -- currently ~5,756 est-tokens. This check measures only
-// governance.md, the compiled core, currently ~2,752. The two numbers are
-// different subjects, and reporting one against the other's ceiling would be a
-// category error. There is no separate core-specific ceiling in config today,
+// A NOTE ON WHICH BUDGET THIS IS. test-ambient-budget.sh measures against
+// the configured compile.ambient-token-ceiling. Its subject is
+// the WHOLE ambient set (CLAUDE.md, the core, and everything else
+// always loaded). This check measures only governance.md, the compiled
+// core. The two numbers have different subjects, and reporting one against
+// the other's ceiling would be a category error. There is no separate
+// core-specific ceiling in config today,
 // so 3,500 is used as a documented ADVISORY reference and labelled as such.
 const coreTokenTarget = 3500
 

@@ -453,7 +453,7 @@ func runSidecarApprove(cmd *cobra.Command, args []string) error {
 		return &exitCodeError{code: 1, msg: fmt.Sprintf("remove pending file (sidecar already updated): %v", err)}
 	}
 
-	accepted := sc.Directives[pv.DirectiveIndex].Verify
+	accepted := verifyCmd
 	recordApprovalDiff(pendingPath, approvalDiff{
 		PendingID:             pendingID,
 		Decision:              "approve",
@@ -473,7 +473,7 @@ func runSidecarApprove(cmd *cobra.Command, args []string) error {
 	fmt.Fprintf(os.Stdout, "    sidecar:         %s\n", sidecarPath)
 	fmt.Fprintf(os.Stdout, "    directive_index: %d\n", pv.DirectiveIndex)
 	fmt.Fprintf(os.Stdout, "    verify_kind:     behavioral\n")
-	fmt.Fprintf(os.Stdout, "    human_approved_at: %s\n", sc.Directives[pv.DirectiveIndex].HumanApprovedAt)
+	fmt.Fprintf(os.Stdout, "    human_approved_at: %s\n", approvedAt)
 	return nil
 }
 

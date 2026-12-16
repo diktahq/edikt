@@ -262,9 +262,9 @@ var extractorOwnedEntryFields = map[string]string{
 // because the whole point of deriving from the struct is that a field lands in
 // exactly one bucket and no branch is silent.
 //
-// IT IS EMPTY AS OF SPEC-023 PHASE 3. `enforcement`, per-entry `paths` and
-// `actor_scope` — the three it held — are rows in `entryPinTable` now, so the
-// bucket has nothing left to defer.
+// SPEC-023 Phase 3 moved `enforcement`, per-entry `paths` and `actor_scope`
+// into entryPinTable. SPEC-027 Phase 1a adds identity and carried state;
+// their preservation is deferred to Phase 2 by coordinator ruling.
 //
 // An entry added here must carry a reason that NAMES A SPEC AND A PHASE.
 // SSP-009 requires the derivation's third state to say which SR and which
@@ -274,7 +274,10 @@ var extractorOwnedEntryFields = map[string]string{
 // an empty reason is a denylist that explains nothing. The rule is enforced by
 // deferralReasonDefect, driven both ways by
 // TestNotYetPinnable_ReasonNamesSpecAndPhase (AC-3.8).
-var notYetPinnableEntryFields = map[string]string{}
+var notYetPinnableEntryFields = map[string]string{
+	"id":      "stable rule identity needs identity-aware matching and preservation in SPEC-027 Phase 2",
+	"carried": "carried state needs the identity-aware preservation lifecycle in SPEC-027 Phase 2",
+}
 
 // deferralReasonSpecRe and deferralReasonPhaseRe are the two things SSP-009
 // requires a deferral reason to name.
@@ -318,9 +321,9 @@ func deferralReasonDefect(field, reason string) string {
 // They are listed here for the same reason the other two are — this expectation
 // is independent of artifactPinTable, so deleting either row turns the
 // set-equality sub-test red — and NOT for the reason a derivation would give:
-// there is no rule over `Sidecar`'s yaml keys that selects exactly these four.
+// there is no rule over `Sidecar`'s yaml keys that selects exactly these fields.
 // Most of that struct is extractor-owned or compile-derived.
-var artifactPinnableFields = []string{"paths", "paths_approval", "manual_directives", "suppressed_directives"}
+var artifactPinnableFields = []string{"paths", "paths_approval", "manual_directives", "suppressed_directives", "suppressed_prohibitions"}
 
 // yamlKeys returns the yaml key of every field on a struct type.
 func yamlKeys(rt reflect.Type) map[string]bool {

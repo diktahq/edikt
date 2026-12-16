@@ -17,6 +17,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"sort"
 	"strings"
 	"unicode/utf8"
@@ -24,19 +25,19 @@ import (
 	"github.com/diktahq/edikt/tools/edikt/internal/compile"
 	"github.com/diktahq/edikt/tools/edikt/internal/render"
 	"github.com/diktahq/edikt/tools/edikt/internal/sidecar"
-	"gopkg.in/yaml.v3"
 )
 
 // Result describes what Phase B did.
 type Result struct {
-	TopicsRendered  []string `json:"topics_rendered"`
+	RegisterMissingSuccessors []string `json:"register_missing_successors,omitempty"`
+	TopicsRendered            []string `json:"topics_rendered"`
+	// TopicsUnchanged names topics whose freshly rendered bytes equal disk.
 	TopicsUnchanged []string `json:"topics_unchanged"`
 	IndexWritten    bool     `json:"index_written"`
 	TotalDirectives int      `json:"total_directives"`
 
 	// Scope accounting. TopicsScoped + TopicsUnscoped covers every topic
-	// Phase B considered, cached or not, so the reported fraction tracks
-	// the corpus rather than the cache. UndeclaredSources names the
+	// Phase B considered, changed or not. UndeclaredSources names the
 	// sidecars holding the unscoped topics open — that list is the
 	// clearing condition, not a diagnostic.
 	TopicsScoped      []string `json:"topics_scoped"`
@@ -60,8 +61,8 @@ type Result struct {
 	// the manifest into a false tamper signal. Enumeration is useful on its
 	// own and is not blocked on that.
 	//
-	// Every rendered topic appears, whether it was re-rendered this run or
-	// served from the fingerprint cache. A surface missing because it was
+	// Every rendered topic appears, whether its bytes changed this run or
+	// were already current on disk. A surface missing because it was
 	// unchanged would make "unchanged" and "not produced" indistinguishable.
 	Surfaces []Surface `json:"surfaces"`
 
@@ -130,8 +131,14 @@ type Surface struct {
 
 // Options configures merge output.
 type Options struct {
-	OutDir    string // default .claude/rules/governance
-	IndexPath string // default .claude/rules/governance.md
+	// RetiredPairs comes from discovery before the caller's active-rule filter.
+	// Only Register pointers and missing-successor diagnostics read this set.
+	RetiredPairs []sidecar.Pair
+	// RecordDirs is the configured decisions/invariants/guidelines directory set.
+	// Required when successor pointers are rendered; passed through shadow renders.
+	RecordDirs []string
+	OutDir     string // default .claude/rules/governance
+	IndexPath  string // default .claude/rules/governance.md
 	// ContractBlock is a verbatim block the caller read from a SOURCE
 	// artifact, passed in rather than resolved here.
 	//
@@ -160,22 +167,9 @@ type Options struct {
 	// than printing a zero it cannot stand behind.
 	Excluded map[string]int
 
-	// TopicDescriptions maps a topic id to its APPROVED registry description
-	// (.edikt/topics.yaml), to be rendered VERBATIM wherever the topic
-	// appears. Phase B never rewrites, summarises, truncates, or synthesises
-	// a description: a description the render produced is a description
-	// nobody pinned, which is the exact failure the registry exists to
-	// prevent (SSP-002).
-	//
-	// A topic absent from this map has no approved description YET. The
-	// render omits the line and the caller reports the pending count with a
-	// denominator — it does NOT invent a placeholder, and it does NOT refuse
-	// to compile. Incompleteness that is visibly reported is not one of the
-	// two failure modes the registry guards against (invention and silence).
-	//
-	// Phase B takes a plain map rather than the registry type so the merge
-	// stays a pure function of its inputs: reading the registry file, and
-	// deciding what to do about pending topics, belong to the caller.
+	// TopicDescriptions holds approved registry lines, rendered verbatim.
+	// Missing entries use a label derived from active record ids and titles.
+	// The caller owns registry loading; merge never reads the pending queue.
 	TopicDescriptions map[string]string
 }
 
@@ -208,7 +202,6 @@ type topicGroup struct {
 	// union "everywhere" — see scopeFor.
 	Undeclared []string
 	Sources    []string
-	Signals    []string
 }
 
 // unrestrictedGlob is how a topic file spells "applies everywhere".
@@ -261,13 +254,11 @@ func scopeFor(g *topicGroup) (paths []string, note string) {
 // output directory. Topic files sit in that same directory, so a bare
 // filename is the correct relative reference from one to the other.
 
-// noteEmitterFingerprint hashes everything about this package that decides the
-// rendered bytes of a topic file WITHOUT being a template.
+// noteEmitterFingerprint hashes selected non-template emitter inputs.
 //
-// render.RendererFingerprint covers the templates; this covers the prose the
-// templates interpolate. Both are mixed into a topic's fingerprint, so the
-// cache is keyed on the full set of things that can change the output: the
-// sidecars, the approved description, the templates, and this.
+// This records note formatting and routing in the topic's frontmatter
+// fingerprint. It is not a complete render key; Merge always renders and
+// compares the actual output bytes.
 //
 // The wrap width is in the hash because changing it re-flows every note, which
 // is a change to the bytes on disk even when not one word differs.
@@ -407,68 +398,23 @@ func validatePhaseBConstraints(pairs []sidecar.Pair) error {
 	return nil
 }
 
-// Merge runs the deterministic Phase B over a discovered sidecar set.
-// Pairs without a Sidecar (missing on disk or LoadErr set) are skipped;
-// the caller is expected to have already gated on Phase A success.
-func Merge(projectRoot string, pairs []sidecar.Pair, opts Options) (*Result, error) {
-	if opts.OutDir == "" {
-		opts.OutDir = filepath.Join(projectRoot, ".claude", "rules", "governance")
-	}
-	if opts.IndexPath == "" {
-		opts.IndexPath = filepath.Join(projectRoot, ".claude", "rules", "governance.md")
-	}
+// AmbientCore is the shared input to the always-loaded governance surfaces.
+// SkillOnlyRoutes comes from the same data as the core index.
+type AmbientCore struct {
+	Invariants      []compile.Rule
+	SkillOnlyRoutes []string
+}
 
-	if err := validatePhaseBConstraints(pairs); err != nil {
-		return nil, err
-	}
-
-	// Collect global aggregates in artifact-ID order for determinism.
-	// INV directives go ONLY to governance.md constraints — never to topic
-	// files. Reminders and verification are aggregated across all artifacts.
+// CollectAmbientCore selects the first surviving directive per invariant in
+// artifact order. Callers pass the active, status-filtered sidecar set.
+func CollectAmbientCore(pairs []sidecar.Pair) AmbientCore {
 	sortedPairs := append([]sidecar.Pair(nil), pairs...)
-	sort.Slice(sortedPairs, func(i, j int) bool {
-		return sortedPairs[i].ArtifactID < sortedPairs[j].ArtifactID
-	})
+	sort.Slice(sortedPairs, func(i, j int) bool { return sortedPairs[i].ArtifactID < sortedPairs[j].ArtifactID })
 	var invariantRules []compile.Rule
-	var allReminders, allVerification []string
-	topicReminders := map[string][]string{}
-	topicVerification := map[string][]string{}
-	// Reminders belonging to artifacts that declared NO globs. The directive
-	// index is keyed by glob and therefore has no key for them; without this
-	// they reach no surface at all.
-	pathlessReminders := map[string][]string{}
 	for _, p := range sortedPairs {
 		if p.Sidecar == nil {
 			continue
 		}
-		// AMBIENT CONTENT RULE (SPEC-011 stage 1): the always-on core carries  edikt-guard:allow
-		// ONE CANONICAL STATEMENT per PATHLESS invariant, and nothing else.
-		//
-		// Before this, every directive of every invariant went to the core —
-		// 14 invariants expanded to ~150 lines, then were RESTATED verbatim
-		// lower in the same file. An invariant that declares `paths:` is not
-		// pathless: it is scoped like any other artifact and belongs in its
-		// topic file, where the glob decides whether it loads. Sending it to
-		// the core says "this applies to every edit" about a rule whose own
-		// author said otherwise.
-		//
-		// The canonical statement is the FIRST surviving directive (spec
-		// decision): sidecar order follows prose order, and an invariant's
-		// Statement section precedes its Enforcement section, so the first
-		// entry is the statement rather than one of its enforcement clauses.
-		// SR-001 (SPEC-018): the `len(Paths) == 0` gate is REMOVED.
-		//
-		// It made the two tiers exclusive: adding a glob to reach the
-		// write-time channel deleted the rule from the surface loaded on every
-		// edit, in the same act. 18 of 21 invariants were absent from the
-		// ambient core for exactly that reason, and the comment above reasons
-		// only about WHICH directive to promote — the exclusion was a side
-		// effect of a conditional written to answer a different question, not a
-		// decision anyone recorded.
-		//
-		// A scoped invariant still reaches its topic file and the index through
-		// the paths branch below, so this is additive: the tiers become layers
-		// rather than alternatives.
 		if strings.HasPrefix(p.ArtifactID, "INV-") {
 			suppressed := make(map[string]struct{}, len(p.Sidecar.SuppressedDirectives))
 			for _, sd := range p.Sidecar.SuppressedDirectives {
@@ -482,6 +428,64 @@ func Merge(projectRoot string, pairs []sidecar.Pair, opts Options) (*Result, err
 				break // canonical statement only — the rest live in the topic file
 			}
 		}
+	}
+	core := AmbientCore{Invariants: invariantRules}
+	for _, route := range topicRoutes(groupByTopic(pairs)) {
+		if route.SkillOnly {
+			core.SkillOnlyRoutes = append(core.SkillOnlyRoutes, route.SkillFile)
+		}
+	}
+	return core
+}
+
+// Merge runs the deterministic Phase B over a discovered sidecar set.
+// Pairs without a Sidecar (missing on disk or LoadErr set) are skipped;
+// the caller is expected to have already gated on Phase A success.
+func Merge(projectRoot string, pairs []sidecar.Pair, opts Options) (*Result, error) {
+	if opts.OutDir == "" {
+		opts.OutDir = filepath.Join(projectRoot, ".claude", "rules", "governance")
+	}
+	if opts.IndexPath == "" {
+		opts.IndexPath = filepath.Join(projectRoot, ".claude", "rules", "governance.md")
+	}
+	// Verify the integrity of the old in-core region before upgrade removes it.
+	if _, err := ReadCompiledRegister(opts.IndexPath); err != nil {
+		return nil, err
+	}
+
+	registerPath := filepath.Join(opts.OutDir, RetiredRegisterName)
+	if _, err := ReadCompiledRegister(registerPath); err != nil {
+		return nil, err
+	}
+
+	if err := validatePhaseBConstraints(pairs); err != nil {
+		return nil, err
+	}
+
+	// Collect global aggregates in artifact-ID order for determinism.
+	// INV directives go ONLY to governance.md constraints — never to topic
+	// files. Reminders and verification are aggregated across all artifacts.
+	sortedPairs := append([]sidecar.Pair(nil), pairs...)
+	sort.Slice(sortedPairs, func(i, j int) bool {
+		return sortedPairs[i].ArtifactID < sortedPairs[j].ArtifactID
+	})
+	register, err := CollectRegister(append(append([]sidecar.Pair(nil), pairs...), opts.RetiredPairs...))
+	if err != nil {
+		return nil, err
+	}
+	core := CollectAmbientCore(pairs)
+	invariantRules := core.Invariants
+	var allReminders, allVerification []string
+	topicReminders := map[string][]string{}
+	topicVerification := map[string][]string{}
+	// Reminders belonging to artifacts that declared NO globs. The directive
+	// index is keyed by glob and therefore has no key for them; without this
+	// they reach no surface at all.
+	pathlessReminders := map[string][]string{}
+	for _, p := range sortedPairs {
+		if p.Sidecar == nil {
+			continue
+		}
 		// Reminders and verification are keyed BY TOPIC now, not flattened
 		// into one always-on list. governance.md declares `paths: "**/*"`, so
 		// the flat lists loaded on every edit regardless of subject — 335 of
@@ -493,17 +497,21 @@ func Merge(projectRoot string, pairs []sidecar.Pair, opts Options) (*Result, err
 		// reminder qualifies a non-negotiable, and scoping it would make the
 		// constraint load while its qualifier did not.
 		topic := p.Sidecar.Topic
+		reminders := writerReminders(p.Sidecar)
 		if len(p.Sidecar.Paths) == 0 && topic != "" {
-			pathlessReminders[topic] = append(pathlessReminders[topic], p.Sidecar.Reminders...)
+			pathlessReminders[topic] = append(pathlessReminders[topic], reminders...)
 		}
 		if (strings.HasPrefix(p.ArtifactID, "INV-") && len(p.Sidecar.Paths) == 0) || topic == "" {
-			allReminders = append(allReminders, p.Sidecar.Reminders...)
+			allReminders = append(allReminders, reminders...)
 			for _, v := range p.Sidecar.Verification {
 				allVerification = append(allVerification, v.Text)
+				if topic != "" {
+					topicVerification[topic] = append(topicVerification[topic], v.Text)
+				}
 			}
 			continue
 		}
-		topicReminders[topic] = append(topicReminders[topic], p.Sidecar.Reminders...)
+		topicReminders[topic] = append(topicReminders[topic], reminders...)
 		// Extract .Text from each VerificationEntry — the renderer expects
 		// bare strings. The verify: command stays on the sidecar; it is
 		// surfaced via `bin/edikt verify gov <ID>`, not the compiled checklist.
@@ -513,48 +521,60 @@ func Merge(projectRoot string, pairs []sidecar.Pair, opts Options) (*Result, err
 	}
 
 	groups := groupByTopic(pairs)
-	topicNames := make([]string, 0, len(groups))
-	for name := range groups {
-		// Skip topics whose only directives came from INVs — groupByTopic
-		// excludes INV directives, so a topic with only INV sidecars produces
-		// an empty directive list. Don't write an empty topic file. A topic
-		// with no directives but author-authored manual_directives or
-		// prohibitions still warrants a file: the user explicitly added
-		// content for it.
-		//
-		// ADR-066: a topic whose sidecars are entirely scoped (paths:) now  edikt-guard:allow
-		// legitimately produces an empty Directives/Prohibitions list too —
-		// that content moved to directive-index.yaml, not lost. Gating
-		// solely on rendered content would make such a topic indistinguishable
-		// from a genuinely empty one and drop it silently: not retired to
-		// skill (it declared paths:, so the unscoped/tier-3 decision below
-		// never sees it), not rendered, absent from every report. len(g.Paths)
-		// keeps it visible: a declared scope always earns a file, even one
-		// whose compiled-directives region is empty because its content lives
-		// in the index instead.
-		g := groups[name]
-		if len(g.Directives) > 0 || len(g.Manual) > 0 || len(g.Prohibitions) > 0 || len(g.Paths) > 0 {
-			topicNames = append(topicNames, name)
+	if _, collision := groups["retired"]; collision {
+		return nil, fmt.Errorf("topic retired conflicts with the scoped Retired Register")
+	}
+	descriptions := make(map[string]string, len(groups))
+	for name, g := range groups {
+		description, err := topicDescription(g, pairs, opts.TopicDescriptions[name])
+		if err != nil {
+			return nil, err
+		}
+		descriptions[name] = description
+	}
+	routes := topicRoutes(groups)
+	topicNames := make([]string, 0, len(routes))
+	for _, route := range routes {
+		topicNames = append(topicNames, route.Topic)
+	}
+
+	var registerBody string
+	if len(register.Lines) > 0 {
+		paths, err := registerPaths(opts.RecordDirs)
+		if err != nil {
+			return nil, err
+		}
+		registerBody, err = renderRegister(register.Lines, paths)
+		if err != nil {
+			return nil, err
 		}
 	}
-	sort.Strings(topicNames)
 
 	if err := os.MkdirAll(opts.OutDir, 0o755); err != nil {
 		return nil, fmt.Errorf("mkdir governance: %w", err)
 	}
 
-	res := &Result{}
+	res := &Result{RegisterMissingSuccessors: register.MissingSuccessors}
 
-	for _, name := range topicNames {
+	if registerBody != "" {
+		if _, err := writeAtomicIfChanged(registerPath, registerBody); err != nil {
+			return nil, fmt.Errorf("write Retired Register: %w", err)
+		}
+		res.Surfaces = append(res.Surfaces, Surface{Kind: "retired-register", Path: relToRoot(projectRoot, registerPath)})
+	} else {
+		if err := os.Remove(registerPath); err == nil {
+			res.OrphansRemoved = append(res.OrphansRemoved, relToRoot(projectRoot, registerPath))
+		} else if !os.IsNotExist(err) {
+			return nil, fmt.Errorf("remove Retired Register: %w", err)
+		}
+	}
+
+	for _, route := range routes {
+		name := route.Topic
 		g := groups[name]
-		topicDescription := opts.TopicDescriptions[name]
-		// The description is now an INPUT to this topic's render, so it has to
-		// be an input to the fingerprint that decides whether the render can
-		// be skipped. Without this, editing and re-approving a description
-		// leaves every already-rendered topic file frozen with the old text —
-		// the short-circuit at line ~334 would find a matching fingerprint and
-		// never look at the new bytes. A cache key that omits an input is not
-		// a cache key.
+		topicDescription := descriptions[name]
+		// Keep the fingerprint in frontmatter for provenance. It does not
+		// decide whether to render: only equal output bytes avoid a write.
 		fp := TopicRenderFingerprint(g.Sidecars, topicDescription)
 		dest := filepath.Join(opts.OutDir, name+".md")
 
@@ -571,13 +591,9 @@ func Merge(projectRoot string, pairs []sidecar.Pair, opts Options) (*Result, err
 		// nothing else in the pipeline regenerates them.
 		res.TotalDirectives += len(g.Directives) + len(g.Manual)
 
-		// Resolve scope BEFORE the short-circuit below. An unchanged topic
-		// is still a topic whose scope was decided, and dropping it out of
-		// the tally would make the coverage fraction depend on how much of
-		// the corpus happened to be cached (INV-013: the fraction must move
-		// with the corpus, not with the cache).
+		// Account for every topic's scope, including unchanged topics.
 		topicPaths, scopeNote := scopeFor(g)
-		unscoped := len(g.Undeclared) > 0
+		unscoped := route.SkillOnly
 		if unscoped {
 			res.TopicsUnscoped = append(res.TopicsUnscoped, name)
 			for _, id := range g.Undeclared {
@@ -587,13 +603,6 @@ func Merge(projectRoot string, pairs []sidecar.Pair, opts Options) (*Result, err
 			res.TopicsScoped = append(res.TopicsScoped, name)
 		}
 
-		// The tier decision runs BEFORE the render-skip short-circuit, and that
-		// ordering is load-bearing: the cache asks whether the CONTENT changed,
-		// and retirement is a decision about WHERE the topic lives. Placed after
-		// the short-circuit it never ran for a cached topic — measured as
-		// "0 rendered, 10 unchanged" with all six unscoped files still on disk.
-		// Same shape as the renderer-fingerprint defect: a decision behind a
-		// cache check that the cache is entitled to skip.
 		// TIER DECISION (SPEC-011 stage 1). An UNSCOPED topic — one whose  edikt-guard:allow
 		// contributing sidecars declared no globs — does not belong in
 		// .claude/rules/ at all. A rules file with `paths: **` loads on every
@@ -631,25 +640,9 @@ func Merge(projectRoot string, pairs []sidecar.Pair, opts Options) (*Result, err
 			continue
 		}
 
-		// Diff-only short-circuit: if the existing topic file declares the
-		// same fingerprint, every contributing sidecar is byte-equal to last
-		// run; skip the render to keep mtime stable and the file untouched.
-		// Bust the cache when the on-disk file lacks one of the three
-		// Phase 8 managed regions (bootstrap-write semantics: a v0.6.0-rc4
-		// shaped file gets the new prohibitions/manual anchors on first
-		// post-upgrade compile).
-		//
-		// hasScopeNote is the same mechanism for the paths: fix. The
-		// fingerprint covers the SIDECARS, not the emitter, so a change to
-		// how paths: is derived does not bust it — an upgraded binary would
-		// leave every cached topic file scoped to the ADR documents
-		// forever. Absence of the scope comment marks a pre-fix file.
-		if existingFP, ok := readTopicFingerprint(dest); ok && existingFP == fp &&
-			hasAllRegions(dest) && hasScopeNote(dest) {
-			res.TopicsUnchanged = append(res.TopicsUnchanged, name)
-			continue
-		}
-
+		// Always render. The fingerprint omits inputs such as CompilerVersion
+		// and Go-side region builders; matching it cannot establish freshness.
+		// writeAtomicIfChanged preserves bytes and mtime when nothing changed.
 		dirLines, prohLines, manLines := buildRegionLines(g)
 		body, err := render.RenderTopic(render.TopicView{
 			Name:            name,
@@ -714,7 +707,7 @@ func Merge(projectRoot string, pairs []sidecar.Pair, opts Options) (*Result, err
 		TopicCount:        len(topicNames),
 		InvariantRules:    invariantRules,
 		InvariantRestated: append([]compile.Rule(nil), invariantRules...),
-		TopicIndex:        topicIndexRows(topicNames, opts.TopicDescriptions, res.TopicsRetiredToSkill),
+		TopicIndex:        topicIndexRows(projectRoot, opts.OutDir, routes, descriptions),
 		Reminders:         allReminders,
 		Verification:      allVerification,
 	})
@@ -812,7 +805,7 @@ func Merge(projectRoot string, pairs []sidecar.Pair, opts Options) (*Result, err
 
 		view := SkillView{
 			Topic:       name,
-			Description: opts.TopicDescriptions[name],
+			Description: descriptions[name],
 			// Passed in by the caller from the REAL project root: this
 			// function may be rendering into a scratch tree.
 			ContractBlock: contractBlockForTopic(opts.ContractBlock, name),
@@ -838,8 +831,8 @@ func Merge(projectRoot string, pairs []sidecar.Pair, opts Options) (*Result, err
 			}(),
 		}
 		if !retiredSet[name] {
-			// Tier 2 owns ALL of it — prohibitions and verification items too,
-			// not just the directives. Clearing only Directives would have left
+			// Tier 2 owns the directives, prohibitions, and surviving reminders.
+			// Clearing only Directives would have left
 			// the stub carrying prohibitions that the rules file also carries,
 			// which is the AC-2.2 duplication this stub exists to remove.
 			view.Prohibitions = nil
@@ -867,9 +860,8 @@ func Merge(projectRoot string, pairs []sidecar.Pair, opts Options) (*Result, err
 	}
 
 	// Publish the surface set. Built from topicNames (every topic considered
-	// this run), not from TopicsRendered — a cache hit still produced that
-	// surface, and an enumeration that dropped cached files would shrink
-	// every time the cache worked.
+	// this run), not from TopicsRendered — unchanged bytes still produced
+	// that surface and belong in the enumeration.
 	res.Surfaces = append(res.Surfaces, Surface{
 		Kind: "ambient-core",
 		Path: relToRoot(projectRoot, opts.IndexPath),
@@ -988,7 +980,7 @@ func Merge(projectRoot string, pairs []sidecar.Pair, opts Options) (*Result, err
 // denylist that forgot an entry is deleting a file edikt does not own.
 func isRemovableSurface(kind string) bool {
 	switch kind {
-	case "topic-file", "skill-package":
+	case "topic-file", "skill-package", "retired-register":
 		return true
 	}
 	return false
@@ -1060,9 +1052,6 @@ func groupByTopic(pairs []sidecar.Pair) map[string]*topicGroup {
 			t.Scope = appendUnique(t.Scope, phase)
 		}
 		t.Sources = appendUnique(t.Sources, p.ArtifactID)
-		for _, s := range p.Sidecar.Signals {
-			t.Signals = appendUnique(t.Signals, s)
-		}
 		// The three-list formula (ADR-008, implemented for the legacy path
 		// by compile.EffectiveRules):
 		//
@@ -1078,8 +1067,7 @@ func groupByTopic(pairs []sidecar.Pair) map[string]*topicGroup {
 		// It applies to `directives` and nothing else: manual_directives
 		// are unioned AFTER the subtraction (below), so re-stating a
 		// suppressed directive as a manual one restores it in the author's
-		// own wording — and prohibitions are outside the formula entirely,
-		// being a later top-level array (ADR-032).
+		// own wording. Prohibitions use their own suppressed_prohibitions list.
 		suppressed := make(map[string]struct{}, len(p.Sidecar.SuppressedDirectives))
 		for _, sd := range p.Sidecar.SuppressedDirectives {
 			suppressed[sd] = struct{}{}
@@ -1156,6 +1144,9 @@ func groupByTopic(pairs []sidecar.Pair) map[string]*topicGroup {
 				t.Directives = append(t.Directives, compile.Rule{Text: d.Text, Source: p.ArtifactID})
 			}
 			for _, pr := range p.Sidecar.Prohibitions {
+				if slices.Contains(p.Sidecar.SuppressedProhibitions, pr.Text) {
+					continue
+				}
 				if RouteOf(gradeFor(cls, true, pr.Enforcement), pr.ActorScope, false) != SurfaceTopicFile {
 					continue
 				}
@@ -1196,6 +1187,9 @@ func groupByTopic(pairs []sidecar.Pair) map[string]*topicGroup {
 			// Prohibitions are NOT canonical statements and were dropped by the
 			// same exclusion. All of them belong here.
 			for _, pr := range p.Sidecar.Prohibitions {
+				if slices.Contains(p.Sidecar.SuppressedProhibitions, pr.Text) {
+					continue
+				}
 				t.Prohibitions = append(t.Prohibitions, compile.Rule{Text: pr.Text, Source: p.ArtifactID})
 			}
 			for _, m := range p.Sidecar.ManualDirectives {
@@ -1212,6 +1206,9 @@ func groupByTopic(pairs []sidecar.Pair) map[string]*topicGroup {
 				t.Manual = append(t.Manual, manualEntry{Text: m, Source: p.ArtifactID})
 			}
 			for _, pr := range p.Sidecar.Prohibitions {
+				if slices.Contains(p.Sidecar.SuppressedProhibitions, pr.Text) {
+					continue
+				}
 				t.Prohibitions = append(t.Prohibitions, compile.Rule{Text: pr.Text, Source: p.ArtifactID})
 			}
 		}
@@ -1284,19 +1281,11 @@ func TopicFingerprint(group []*sidecar.Sidecar) string {
 }
 
 // TopicRenderFingerprint is the value written to a topic file's
-// `_fingerprint` frontmatter key, and the value the render-skip short-circuit
-// compares against.
+// `_fingerprint` frontmatter key.
 //
-// It covers EVERY input to the topic render: the contributing sidecars, the
-// topic's approved registry description, the RENDER TEMPLATES themselves, and
-// the PROSE THIS PACKAGE INTERPOLATES INTO THEM (noteEmitterFingerprint).
-// Both of the last two were missing at some point and both had to be measured
-// to be believed: editing a template propagated to zero of ten topic files,
-// and later editing the delivery-note wording propagated to zero of six —
-// each time because the cache asked whether the INPUTS had changed and never
-// whether the EMITTER had. TopicFingerprint alone covers only the sidecars,
-// which is why it is not what gets written: a cache key that omits an input is
-// not a cache key.
+// It records the sidecars, approved description, templates, and selected
+// emitter inputs. It omits CompilerVersion and Go-side region builders, so
+// Merge must compare rendered bytes rather than use it as a skip key.
 //
 // This is the single exported entry point for that value on purpose. A caller
 // that recomposed it from parts would be reproducing the logic it is meant to
@@ -1326,74 +1315,40 @@ func mixFingerprint(base, description string) string {
 	return hex.EncodeToString(h.Sum(nil))
 }
 
-// topicIndexRows pairs each rendered topic with its approved description.
-//
-// A topic with no approved description gets an EMPTY Description. The template
-// renders it as an explicit "(no approved description — pending)" marker
-// rather than omitting the row: a topic silently missing from the index is
-// indistinguishable from a topic that does not exist (INV-013), and the whole
-// point of the migration window is that pending work is visible.
-func topicIndexRows(topicNames []string, descriptions map[string]string,
-	retiredToSkill []string) []render.TopicIndexRow {
-
-	// A topic retired to a skill package has NO rules file, so the index must
-	// not tell the reader to open one.
-	skillOnly := make(map[string]bool, len(retiredToSkill))
-	for _, n := range retiredToSkill {
-		skillOnly[n] = true
+// topicRoutes selects the rendered topics and their destinations from shared
+// merge data. Both ambient surfaces use these routes, never rendered prose.
+func topicRoutes(groups map[string]*topicGroup) []render.TopicIndexRow {
+	var names []string
+	for name, g := range groups {
+		// Canonical-only invariant groups have no topic content. Declared
+		// paths still earn a route even when the prose regions are empty.
+		if len(g.Directives) > 0 || len(g.Manual) > 0 || len(g.Prohibitions) > 0 || len(g.Paths) > 0 {
+			names = append(names, name)
+		}
 	}
-
-	rows := make([]render.TopicIndexRow, 0, len(topicNames))
-	for _, name := range topicNames {
+	sort.Strings(names)
+	rows := make([]render.TopicIndexRow, 0, len(names))
+	for _, name := range names {
+		g := groups[name]
+		scope, _ := scopeFor(g)
+		roots, patterns, more := topicRoute(scope)
 		rows = append(rows, render.TopicIndexRow{
-			Topic:       name,
-			Description: descriptions[name],
-			SkillOnly:   skillOnly[name],
+			Topic: name, SkillOnly: len(g.Undeclared) > 0,
+			Roots: roots, Patterns: patterns, More: more,
+			SkillFile: filepath.ToSlash(filepath.Join("."+"cl"+"aude", "skills", "edikt-"+name, "SKILL.md")),
 		})
 	}
 	return rows
 }
 
-// readTopicFingerprint extracts the `_fingerprint` field from an existing
-// topic file's YAML frontmatter. Returns ("", false) when the file is absent,
-// has no frontmatter, or the field is missing — every miss path forces a
-// full render so the cache is fail-safe.
-func readTopicFingerprint(path string) (string, bool) {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return "", false
+// topicIndexRows adds output locations and approved descriptions to the routes.
+func topicIndexRows(projectRoot, outDir string, routes []render.TopicIndexRow, descriptions map[string]string) []render.TopicIndexRow {
+	rows := slices.Clone(routes)
+	for i := range rows {
+		rows[i].Description = descriptions[rows[i].Topic]
+		rows[i].RulesFile = relToRoot(projectRoot, filepath.Join(outDir, rows[i].Topic+".md"))
 	}
-	front, ok := extractFrontmatter(data)
-	if !ok {
-		return "", false
-	}
-	var fm struct {
-		Fingerprint string `yaml:"_fingerprint"`
-	}
-	// SPEC-009 Plan A AC-1.2: parses compiled-topic-file frontmatter for _fingerprint only.  // edikt-guard:allow
-	// Not *.edikt.yaml. KnownFields off intentional — only one field needed; rest of frontmatter ignored.
-	if err := yaml.Unmarshal(front, &fm); err != nil {
-		return "", false
-	}
-	if fm.Fingerprint == "" {
-		return "", false
-	}
-	return fm.Fingerprint, true
-}
-
-// extractFrontmatter returns the bytes between the first `---` and the next
-// `---` line. Mirrors the convention enforced by render/templates/topic.md.tmpl.
-func extractFrontmatter(data []byte) ([]byte, bool) {
-	s := string(data)
-	if !strings.HasPrefix(s, "---\n") {
-		return nil, false
-	}
-	rest := s[4:]
-	idx := strings.Index(rest, "\n---")
-	if idx < 0 {
-		return nil, false
-	}
-	return []byte(rest[:idx]), true
+	return rows
 }
 
 func writeAtomicIfChanged(path, content string) (bool, error) {
@@ -1601,44 +1556,6 @@ func buildRegionLines(g *topicGroup) (directives, prohibitions, manual []string)
 // from the bytes it actually emitted, so this file no longer models the
 // renderer's private layout. Anything here that needs a region's hash must
 // read the rendered output and call render.RegionSHA on it.
-
-// hasAllRegions reports whether the file at path already declares all
-// three Phase 8 managed regions. Missing-region paths force a fresh render
-// even when the fingerprint cache would otherwise short-circuit, ensuring
-// a v0.6.0-rc4-shaped governance file gets the new anchors on first
-// post-upgrade compile (bootstrap-write semantics, AC #5).
-func hasAllRegions(path string) bool {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	s := string(data)
-	for _, kind := range []string{"directives", "prohibitions", "manual"} {
-		if !strings.Contains(s, "[edikt:"+kind+":start]: #") {
-			return false
-		}
-		if !strings.Contains(s, "[edikt:"+kind+":end]: #") {
-			return false
-		}
-	}
-	return true
-}
-
-// hasScopeNote reports whether a topic file on disk was written by an
-// emitter that derives `paths:` from the sidecars' declared code globs.
-//
-// It is a shape detector, not a correctness check. Files written before
-// that fix carry the ADR documents' own paths and no scope comment; the
-// topic fingerprint hashes the SIDECARS, so it cannot tell that the
-// emitter changed underneath an unchanged corpus. Without this, upgrading
-// the binary would leave every cached topic file mis-scoped indefinitely.
-func hasScopeNote(path string) bool {
-	data, err := os.ReadFile(path)
-	if err != nil {
-		return false
-	}
-	return strings.Contains(string(data), "<!-- scope: ")
-}
 
 // regionMarker matches the start/end sentinels of one Phase 8 managed
 // region. Captures (kind, position): kind ∈ {directives, prohibitions,

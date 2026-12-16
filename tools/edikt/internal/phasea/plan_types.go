@@ -1,7 +1,7 @@
 package phasea
 
 // plan_types.go — the on-disk shapes plan.go emits, mirrored field-for-field
-// from templates/schemas/phasea-dispatch-plan.v2.schema.json and
+// from templates/schemas/phasea-dispatch-plan.v4.schema.json and
 // templates/schemas/phasea-journal.v1.schema.json (SPEC-013, Phase 1 of
 // PLAN-v080-reliability-core). Those schemas are authoritative; these
 // structs exist only to produce bytes that validate against them. Do not
@@ -10,7 +10,7 @@ package phasea
 // would fail the round-trip test that validates emitted output against the
 // schema.
 
-// DispatchPlan is templates/schemas/phasea-dispatch-plan.v2.schema.json.
+// DispatchPlan is templates/schemas/phasea-dispatch-plan.v4.schema.json.
 type DispatchPlan struct {
 	SchemaVersion int         `json:"schema_version"`
 	PlanID        string      `json:"plan_id"`
@@ -39,10 +39,12 @@ type Budget struct {
 
 // PlanItem is one entry of DispatchPlan.items.
 type PlanItem struct {
-	ItemID         string         `json:"item_id"`
-	ArtifactPath   string         `json:"artifact_path"`
-	ArtifactSHA256 string         `json:"artifact_sha256"`
-	Reason         string         `json:"reason"` // "missing" | "stale-quote-drift" | "stale-migration-preserved"
+	// Retranslate pairs current rules with drafts to replace wording under the same id.
+	Retranslate    bool   `json:"retranslate,omitempty"`
+	ItemID         string `json:"item_id"`
+	ArtifactPath   string `json:"artifact_path"`
+	ArtifactSHA256 string `json:"artifact_sha256"`
+	Reason         string `json:"reason"` // "missing" | "stale-quote-drift" | "stale-migration-preserved"
 
 	// BootstrapNoPin records that NOTHING WAS PINNED for this item because no
 	// sidecar existed when the plan was built. It is written only on a
@@ -53,8 +55,8 @@ type PlanItem struct {
 	// rather than a bare "0 unrestorable pin(s)", which reads as success. Zero
 	// pins taken and zero pins needed are different facts, and the field run
 	// that found D414 could not tell them apart from the output (INV-013).  // edikt-guard:allow
-	BootstrapNoPin bool `json:"bootstrap_no_pin,omitempty"`
-	Agent          string         `json:"agent"`  // always "sidecar-extractor"
+	BootstrapNoPin bool           `json:"bootstrap_no_pin,omitempty"`
+	Agent          string         `json:"agent"` // always "sidecar-extractor"
 	PromptVersion  string         `json:"prompt_version"`
 	ContractDigest string         `json:"contract_digest"`
 	ExpectedOutput ExpectedOutput `json:"expected_output"`
@@ -90,12 +92,13 @@ const AgentSidecarExtractor = "sidecar-extractor"
 // against.
 const SchemaGovSidecarV2 = "gov-sidecar.v2"
 
-// SchemaVersionPlan is phasea-dispatch-plan.v3's schema_version constant.
+// SchemaVersionPlan is phasea-dispatch-plan.v4's schema_version constant.
+// Bumped 3 -> 4 to add explicit retranslation.
 // Bumped 2 -> 3 to add contract_digest per item and as config_hash's fifth
 // input.
 // Bumped 1 → 2 by SPEC-013's Amendment of 2026-09-02: budget.max_concurrency
 // and the `requested` reason are contract changes under additionalProperties:false.
-const SchemaVersionPlan = 3
+const SchemaVersionPlan = 4
 
 // AppliedCeilingCeiling / AppliedCeilingForce are Budget.applied_ceiling's
 // two enum values.
@@ -168,10 +171,13 @@ const (
 	// found no sidecar on disk and no --bootstrap declaration, so planning it
 	// would have destroyed any authored directives it had carried (D414).
 	CauseSidecarAbsentOnRequest = "sidecar-absent-on-request"
-	CauseCorpusLoadError      = "corpus-load-error"
-	CauseItemValidationFailed = "item-validation-failed"
-	CausePinCaptureFailed     = "pin-capture-failed"
-	CauseInvalidConfig        = "invalid-config"
+	// CauseArtifactStatusExcluded — a requested artifact's status excludes
+	// it from the compiled corpus. Journaled with PlanIDUnresolved.
+	CauseArtifactStatusExcluded = "artifact-status-excluded"
+	CauseCorpusLoadError        = "corpus-load-error"
+	CauseItemValidationFailed   = "item-validation-failed"
+	CausePinCaptureFailed       = "pin-capture-failed"
+	CauseInvalidConfig          = "invalid-config"
 
 	// CausePlanIDTerminal — the corpus path derived the id of a plan that is
 	// already terminal (consumed, or FAILED: every item terminal and at least

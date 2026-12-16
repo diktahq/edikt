@@ -399,8 +399,8 @@ func Verify(opts VerifyOptions) (*VerifyOutcome, error) {
 		var rep DefectReport
 		haveReport := false
 		if status == StatusSchemaInvalid || status == StatusOK {
-			rep = ClassifyDefectsIn(root, classifyPath,
-				filepath.Join(root, filepath.FromSlash(it.ArtifactPath)))
+			rep = classifyDefectsIn(root, classifyPath,
+				filepath.Join(root, filepath.FromSlash(it.ArtifactPath)), classifyPath == QuarantinePath(root, planID, it.ItemID))
 			haveReport = true
 
 			// SEPARATE LENGTH FROM ANCHOR. Both used to land in
@@ -728,10 +728,30 @@ func evaluateItem(root, planID string, item PlanItem, resolvedPromptVersion, onL
 
 	}
 
-	if gerr := contentGate(root, sidecarPath, artifactPath); gerr != nil {
+	if gerr := contentGate(root, sidecarPath, artifactPath, false); gerr != nil {
 		return ItemVerdict{Status: StatusSchemaInvalid, Detail: fmt.Sprintf(
 			"%s failed the content gate: %v", item.ExpectedOutput.Path, gerr)}
 
+	}
+
+	// Identity merges prove survival against current rules only. A retired
+	// rule's pins must not be reattached to an unrelated minted rule.
+	if before, err := sidecar.Load(PinSnapshotPath(root, planID, item.ItemID)); err == nil && before.SchemaVersion == sidecar.SchemaVersionV3 {
+		if err := projectLiftedLists(before); err != nil {
+			return ItemVerdict{Status: StatusPinsUnrestorable, Detail: err.Error()}
+		}
+		after, err := sidecar.Load(sidecarPath)
+		if err != nil {
+			return ItemVerdict{Status: StatusSchemaInvalid, Detail: err.Error()}
+		}
+		body, err := os.ReadFile(artifactPath)
+		if err == nil {
+			err = verifyRuleMerge(before, after, string(body), item.Retranslate)
+		}
+		if err != nil {
+			return ItemVerdict{Status: StatusPinsUnrestorable, Detail: err.Error()}
+		}
+		return lossVerdict(root, planID, item, artifactPath, sidecarPath, onLoss)
 	}
 
 	missing, merr := missingPins(root, planID, item.ItemID, sidecarPath)
@@ -747,6 +767,10 @@ func evaluateItem(root, planID string, item PlanItem, resolvedPromptVersion, onL
 	if len(missing) > 0 {
 		return ItemVerdict{Status: StatusPinsUnrestorable, Detail: describeMissingPins(item, missing)}
 	}
+	return lossVerdict(root, planID, item, artifactPath, sidecarPath, onLoss)
+}
+
+func lossVerdict(root, planID string, item PlanItem, artifactPath, sidecarPath, onLoss string) ItemVerdict {
 	if item.Reason == ReasonStaleMigrationPreserved {
 		lv := losslessVerdict(root, planID, item, sidecarPath, onLoss)
 		if lv.Status != StatusOK {
@@ -790,7 +814,7 @@ func quarantinedVerdict(root, planID string, item PlanItem) (ItemVerdict, string
 		return ItemVerdict{}, "", false
 	}
 	rel := filepath.ToSlash(relPath(root, qpath))
-	gerr := contentGate(root, qpath, underRoot(root, item.ArtifactPath))
+	gerr := contentGate(root, qpath, underRoot(root, item.ArtifactPath), true)
 	if gerr == nil {
 		return ItemVerdict{Status: StatusOutputMissing, Detail: fmt.Sprintf(
 				"quarantined by restore at %s, and that copy passes the content gate now — but nothing is at %s, "+
@@ -1089,6 +1113,9 @@ func missingPins(root, planID, itemID, sidecarPath string) ([]pinpreserve.Pinned
 	if loadErr != nil {
 		before = nil
 	}
+	if err := projectLiftedLists(before); err != nil {
+		return nil, err
+	}
 	return pinpreserve.MissingPins(itemID, before, loadErr, sidecarPath)
 }
 
@@ -1127,8 +1154,9 @@ func describeMissingPins(item PlanItem, missing []pinpreserve.PinnedField) strin
 // and exactly one definition. Three copies of "what counts as a valid
 // extraction" is how a sidecar comes to pass one gate and fail another
 // (GL-002: two things that must agree, kept separately).
-func contentGate(projectRoot, sidecarPath, parentPath string) error {
-	if _, err := sidecar.Load(sidecarPath); err != nil {
+func contentGate(projectRoot, sidecarPath, parentPath string, rawDraft bool) error {
+	sc, err := sidecar.Load(sidecarPath)
+	if err != nil {
 		return err
 	}
 	raw, err := os.ReadFile(sidecarPath)
@@ -1141,8 +1169,18 @@ func contentGate(projectRoot, sidecarPath, parentPath string) error {
 	if err := sidecar.ValidateRawAgainstDeclaredSchema(raw); err != nil {
 		return err
 	}
-	if err := verifyAnchorsAgainstParent(sidecarPath, parentPath); err != nil {
-		return err
+	if rawDraft {
+		if faults := draftApprovals(sc); len(faults) > 0 {
+			return fmt.Errorf("draft approval: %s; remove human_approved_at; only the owner approves", strings.Join(faults, "; "))
+		}
+	}
+	// The v3 generation check judges only proposals. Merged entries have
+	// their own identity-preservation proof; owner fields are not proposals.
+	// Older schemas retain the existing anchor gate on every output.
+	if rawDraft || sc.SchemaVersion != sidecar.SchemaVersionV3 {
+		if err := verifyAnchorsAgainstParent(sidecarPath, parentPath); err != nil {
+			return err
+		}
 	}
 	return verifyNoBehavioralOverclaim(projectRoot, sidecarPath)
 }

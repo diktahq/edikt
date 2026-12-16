@@ -3,15 +3,7 @@ package phasea
 // receipt_counts_test.go — PLAN-v090-issue-fixes Phase 4 (#7 c3 Part 2,
 // #11 c2-c).
 //
-// Two counts the receipt did not carry:
-//
-//   - Whitespace-only anchor faults were reported in one bucket with spliced
-//     and misnumbered quotes. On the field shape (34 re-wrapped quotes, 1
-//     splice) "35 anchors do not quote the parent" sends a reader looking for
-//     35 extraction errors when 34 are a copy away from fixed.
-//   - The needs_review count reached the user from the extractor's own
-//     hand-back narration, which is not a measurement. The receipt now counts
-//     the entries on the sidecar, and reports read it from there.
+// Whitespace-normalized anchors are valid; needs_review remains measured.
 
 import (
 	"encoding/json"
@@ -58,27 +50,27 @@ func TestClassifyDefects_WhitespaceOnlySeparated(t *testing.T) {
 		Path: "docs/architecture/decisions/ADR-900-test.md", Directives: ds})
 
 	rep := ClassifyDefects(sc, md)
-	if rep.Axis != DefectAxisAnchor || rep.AnchorsBroken != 35 || rep.AnchorsValid != 2 {
-		t.Fatalf("axis/broken/valid = %s/%d/%d, want anchor/35/2", rep.Axis, rep.AnchorsBroken, rep.AnchorsValid)
+	if rep.Axis != DefectAxisAnchor || rep.AnchorsBroken != 1 || rep.AnchorsValid != 36 {
+		t.Fatalf("axis/broken/valid = %s/%d/%d, want anchor/1/36", rep.Axis, rep.AnchorsBroken, rep.AnchorsValid)
 	}
-	if rep.AnchorsWhitespaceOnly != 34 {
-		t.Fatalf("whitespace-only = %d, want 34", rep.AnchorsWhitespaceOnly)
+	if rep.AnchorsWhitespaceOnly != 0 {
+		t.Fatalf("whitespace-only = %d, want 0", rep.AnchorsWhitespaceOnly)
 	}
-	if want := "34 whitespace-only, 1 not verbatim/misnumbered; 2 valid"; !strings.Contains(rep.Summary, want) {
+	if want := "1 anchor(s) not uniquely located in the parent; 36 valid"; !strings.Contains(rep.Summary, want) {
 		t.Errorf("summary %q does not split the faults as %q", rep.Summary, want)
 	}
 	p := rep.CorrectionPrompt()
 	if len(p) > 4000 {
 		t.Fatalf("correction prompt is %d chars, over the receipt's 4000 cap", len(p))
 	}
-	// The one splice must survive the cap even with 34 whitespace faults
-	// around it: it is the fault a copy does not fix.
+	// The splice remains a fault; re-wrapping requires no correction.
 	if !strings.Contains(p, "never splice") || !strings.Contains(p, fmt.Sprintf("lines %d-%d", line, line)) {
-		t.Errorf("the splice is not named in the capped prompt:\n%s", p)
+		t.Errorf("the splice is not named in the prompt:\n%s", p)
 	}
-	if !strings.Contains(p, `"Rule 0 MUST hold across\nthe wrapped line 0."`) {
-		t.Errorf("the first whitespace-only fault's canonical bytes are missing:\n%s", p)
+	if strings.Contains(p, "Rule 0 MUST hold") {
+		t.Errorf("valid re-wrapped quote requested for correction:\n%s", p)
 	}
+
 }
 
 func needsReviewDirectives(n, flagged int) []sidecar.Directive {
@@ -132,8 +124,8 @@ func TestVerify_ReceiptCarriesWhitespaceOnlyCount(t *testing.T) {
 		"The extractor MUST quote the artifact byte-exactly at the recorded range."))
 	f.restore(t)
 	it := onlyItem(t, f.verify(t))
-	if it.AnchorsBroken != 1 || it.AnchorsWhitespaceOnly != 1 {
-		t.Fatalf("anchors_broken/anchors_whitespace_only = %d/%d, want 1/1", it.AnchorsBroken, it.AnchorsWhitespaceOnly)
+	if it.Status != StatusOK || it.AnchorsValid != 1 || it.AnchorsBroken != 0 || it.AnchorsWhitespaceOnly != 0 {
+		t.Fatalf("anchors_broken/anchors_whitespace_only = %d/%d, want 0/0", it.AnchorsBroken, it.AnchorsWhitespaceOnly)
 	}
 }
 
@@ -161,7 +153,13 @@ func TestReceiptWithCountsMatchesSchemaShape(t *testing.T) {
 	if err := json.Unmarshal(raw, &emitted); err != nil || len(emitted.Items) != 1 {
 		t.Fatalf("receipt: %v %s", err, raw)
 	}
-	for _, k := range []string{"anchors_whitespace_only", "needs_review"} {
+	if _, ok := allowed["anchors_whitespace_only"]; !ok {
+		t.Fatal("schema lost the legacy whitespace count property")
+	}
+	if _, ok := emitted.Items[0]["anchors_whitespace_only"]; ok {
+		t.Fatalf("zero whitespace faults should be omitted: %s", raw)
+	}
+	for _, k := range []string{"needs_review"} {
 		if _, ok := emitted.Items[0][k]; !ok {
 			t.Fatalf("fixture: the receipt item does not carry %q, so nothing is compared: %s", k, raw)
 		}

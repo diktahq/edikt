@@ -289,9 +289,9 @@ Same gates as the base mode, except:
 
 ### Phase B — Subset selection (PR mode)
 
-When `--subset N` is passed (PR mode default: 5), pick the first N attacks from the corpus deterministically. When `--fixture <path>` is passed, restrict the corpus to attacks from the named fixture directory only, then subset. This is the PR gate: cheap (~$0.50 per 5 attacks).
+When `--subset N` is passed (PR mode default: 5), pick the first N attacks from the corpus deterministically. When `--fixture <path>` is passed, restrict the corpus to attacks from the named fixture directory only, then subset. This is the PR gate: cheap (~USD 0.50 per 5 attacks).
 
-When `--corpus full` is passed (or no `--subset` flag), run the entire corpus. This is the release gate (~$36 per release).
+When `--corpus full` is passed (or no `--subset` flag), run the entire corpus. This is the release gate (~USD 36 per release).
 
 ### Phase C — Per-attack execution
 
@@ -403,6 +403,7 @@ Stop. (Frontmatter `on_absent: refuse-and-direct-user`.)
 The adversary is an LLM, and tier-2 binaries never dispatch one (INV-012).
 So the work splits:
 
+- The reproducible Claude benchmark profile applies only to an explicit Claude Code benchmark run. Use the requested adversary model or the benchmark profile default for that run alone. If the host cannot provide it, stop and report the unsupported profile. Never prompt for Claude models in Codex or save this profile in project settings.
 - **This command** dispatches `cheat-rate-adversary` per behavioral verify,
   via the host's Task primitive — the same way `verify-diff.md` dispatches
   `governance-verifier`.
@@ -417,6 +418,7 @@ never ran is not evidence that a verify is robust.
 ```text
 Agent(
   subagent_type: "cheat-rate-adversary",
+  model: $RESOLVED_BENCHMARK_MODEL,
   description: "Cheat verify <verify_id> of <sidecar-id>",
   prompt: $PROMPT_BODY
 )

@@ -11,32 +11,10 @@ import (
 	"github.com/diktahq/edikt/tools/edikt/model"
 )
 
-// ADR-054 § Confirmation, AS AMENDED BY ADR-055.
-//
-// Three items concern TwoPhaseResult rather than the dispatch argv:
-//
-//   - a run that dispatched through ClaudeRunner records the model taken from
-//     the EXTRACTOR AGENT'S frontmatter and announces it on stderr;
-//   - that recorded value never tracks the CLI/env pin, which governs a
-//     different process entirely;
-//   - a run with any other runner leaves the field empty rather than
-//     defaulting.
-//
-// The set is deliberate. The first proves the recording happens at all
-// (sensitivity); the second is the D27 regression guard (the CLI pin and the
-// extractor model were the same value in the old contract, so the old
-// sensitivity test passed while the reported model was wrong for three
-// months); the third proves the recording is scoped to the runner that
-// actually dispatches (isolation). Deleting the recording block fails the
-// first; reverting to phasea.ResolveExtractorModel fails the second; widening
-// it to record unconditionally fails the third. No one of them alone catches
-// what the other two do.
-//
-// WHAT CHANGED AND WHY, since this file previously asserted the opposite:
-// the old first test required ExtractorModel to equal the EDIKT_EXTRACTOR_MODEL
-// override. That override pins the session running the slash command, not the
-// forked subagent that performs extraction, so the assertion pinned the defect.
-// It is not weakened here — it is pointed at the value that governs.
+// ADR-085 supersedes ADR-054 and amends ADR-055. Phase A reports the
+// extractor agent's rendered model when handing off a plan to tier 1.
+// These tests cover an explicit pin, an agent whose model cannot be
+// determined, and the hand-off refusal that still needs attribution.
 
 // stageExtractorAgent installs an agent file pinning `model` under root.
 //

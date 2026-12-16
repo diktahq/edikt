@@ -41,12 +41,19 @@ import (
 	"sync"
 	"time"
 
+	"github.com/diktahq/edikt/tools/edikt/internal/codexhooks"
 	"github.com/diktahq/edikt/tools/edikt/internal/hook/adapter"
 	"github.com/diktahq/edikt/tools/edikt/internal/hookmatch"
 )
 
 // Result is what a handler returns.
 type Result struct {
+	// Session carries typed status metadata into the single invocation record.
+	Session *codexhooks.SessionStatus
+
+	// Guard carries a path guard's decision into the same invocation record.
+	Guard *codexhooks.GuardResult
+
 	// Response is the reply, in host-neutral terms. The dispatcher encodes it
 	// through the active host adapter; the handler never serializes anything.
 	Response adapter.Response
@@ -65,6 +72,8 @@ type Result struct {
 // the original payload would have no reason to respect the seam, and the leak
 // check would be enforcing a boundary the type system had already opened.
 type Invocation struct {
+	Version string
+
 	// Name is the registry name this handler was resolved under.
 	Name string
 
@@ -136,6 +145,11 @@ func defaultRoot(hostCwd string) func() (string, error) {
 
 // Options configures one dispatch.
 type Options struct {
+	Version string
+
+	// Host selects a supported adapter; empty preserves the existing protocol.
+	Host string
+
 	// Name is the hook name to resolve. In production it is a literal baked
 	// into the shim at generation time, never runtime input — see the
 	// unregistered-name path for what happens when someone passes their own.
@@ -233,12 +247,17 @@ func Dispatch(o Options) int {
 	}
 	start := now()
 
+	if !adapter.ValidHost(o.Host) {
+		journal(o, hookmatch.Record{Kind: hookmatch.KindHookRun, Hook: o.Name, Outcome: string(hookmatch.OutcomePanicRecovered), Detail: "unsupported hook host"}, 0, now().Sub(start))
+		return 0
+	}
+
 	// ── 1. RESOLVE THE NAME, BEFORE ANYTHING ELSE ───────────────────────
 	//
 	// Before reading stdin, before decoding: an unresolvable name has nothing
 	// to read a payload for, and doing the work first would mean a typo'd name
 	// still paid for it.
-	h, ok := reg.Lookup(o.Name)
+	h, ok := reg.Lookup(RegistrationKey(o.Host, o.Name))
 	if !ok {
 		fmt.Fprintf(stderr,
 			"edikt hook run: %q is not a registered hook name — nothing ran.\n"+
@@ -252,7 +271,7 @@ func Dispatch(o Options) int {
 			Outcome: string(hookmatch.OutcomeUnregisteredHookName),
 			Detail:  fmt.Sprintf("no handler registered for %q", o.Name),
 		}, 0, now().Sub(start))
-		writeReply(stdout, stderr, o.Event, adapter.Response{})
+		writeHostReply(o.Host, stdout, stderr, o.Event, adapter.Response{})
 		return 0
 	}
 
@@ -274,14 +293,18 @@ func Dispatch(o Options) int {
 				Outcome: string(hookmatch.OutcomePayloadUnparseable),
 				Detail:  "read stdin: " + err.Error(),
 			}, 0, now().Sub(start))
-			writeReply(stdout, stderr, o.Event, adapter.Response{})
+			writeHostReply(o.Host, stdout, stderr, o.Event, adapter.Response{})
 			return 0
 		}
 		raw = b
 	}
 
-	payload, err := adapter.Parse(raw)
-	if err != nil && !reg.PayloadTolerant(o.Name) {
+	parse := adapter.Parse
+	if o.Host == adapter.CodexHost {
+		parse = adapter.ParseCodex
+	}
+	payload, err := parse(raw)
+	if err != nil && !reg.PayloadTolerant(RegistrationKey(o.Host, o.Name)) {
 		fmt.Fprintf(stderr,
 			"edikt hook run %s: host payload could not be decoded (%v) — the hook was\n"+
 				"  found and did NOT run. Governance for this event did not fire.\n", o.Name, err)
@@ -291,7 +314,7 @@ func Dispatch(o Options) int {
 			Outcome: string(hookmatch.OutcomePayloadUnparseable),
 			Detail:  truncate(err.Error(), 400),
 		}, 0, now().Sub(start))
-		writeReply(stdout, stderr, o.Event, adapter.Response{})
+		writeHostReply(o.Host, stdout, stderr, o.Event, adapter.Response{})
 		return 0
 	}
 	payloadErr := err
@@ -322,7 +345,7 @@ func Dispatch(o Options) int {
 	}
 
 	// ── 3. RUN IT, UNDER THE ONE RECOVERY SITE ──────────────────────────
-	inv := &Invocation{Name: o.Name, Payload: payload, PayloadErr: payloadErr, Stderr: stderr, rootFn: o.RootFn, Step: o.Step}
+	inv := &Invocation{Version: o.Version, Name: o.Name, Payload: payload, PayloadErr: payloadErr, Stderr: stderr, rootFn: o.RootFn, Step: o.Step}
 	res, panicked := invoke(h, inv)
 	elapsed := now().Sub(start)
 
@@ -338,7 +361,7 @@ func Dispatch(o Options) int {
 		// that substitutes a stand-in handler under a real hook's name would
 		// otherwise inherit the real hook's fallback and be graded against a
 		// reply its own handler never declared.
-		if fb, ok := reg.LookupPanicFallback(o.Name); ok {
+		if fb, ok := reg.LookupPanicFallback(o.Name); ok && o.Host != adapter.CodexHost {
 			// THROUGH invoke, NOT A SECOND recover(). The fallback runs after
 			// a panic has already been recovered and must not be able to
 			// escape, but adding its own recovery site would put two of them
@@ -367,7 +390,42 @@ func Dispatch(o Options) int {
 			Outcome: string(hookmatch.OutcomePanicRecovered),
 			Detail:  truncate(fmt.Sprintf("%v", panicked.value), 400),
 		}, 0, elapsed)
-		writeReply(stdout, stderr, event, reply)
+		writeHostReply(o.Host, stdout, stderr, event, reply)
+		return 0
+	}
+
+	if o.Host == adapter.CodexHost && res.ExitCode != 0 {
+		journal(o, hookmatch.Record{Kind: hookmatch.KindHookRun, Hook: o.Name, Outcome: string(hookmatch.OutcomePanicRecovered), Detail: "unsupported handler exit status"}, 0, elapsed)
+		return 0
+	}
+	if res.Session != nil && event == "SessionStart" {
+		status := *res.Session
+		record := hookmatch.Record{
+			Kind: hookmatch.KindHookRun, Hook: o.Name,
+			SessionID: payload.SessionID, Outcome: status.Outcome.String(),
+			SessionMetadata: status.Metadata,
+			Detail:          status.Detail,
+		}
+		// Journal before claiming success. A failed append cannot be made
+		// durable, but its status must still be visible on the sole channel.
+		journalOptions := o
+		if journalOptions.Journal == nil {
+			journalOptions.Journal = func(r hookmatch.Record) error {
+				root, err := inv.Root()
+				if err != nil {
+					return err
+				}
+				stored, err := hookmatch.AppendSession(root, r)
+				if err == nil {
+					status.Metadata.Nonce = stored.Nonce
+				}
+				return err
+			}
+		}
+		if err := appendJournal(journalOptions, record, 0, elapsed); err != nil {
+			status.Outcome = hookmatch.SessionInternalError
+		}
+		writeHostReply(o.Host, stdout, stderr, event, adapter.Response{Message: status.Line()})
 		return 0
 	}
 
@@ -395,7 +453,7 @@ func Dispatch(o Options) int {
 	// is precisely that — the handler produced something the protocol cannot
 	// express. Giving it a fourth class would split one fact across two names.
 	if !res.Response.IsZero() {
-		if encodeErr := writeReply(stdout, stderr, event, res.Response); encodeErr != nil {
+		if encodeErr := writeHostReply(o.Host, stdout, stderr, event, res.Response); encodeErr != nil {
 			journal(o, hookmatch.Record{
 				Kind:    hookmatch.KindHookRun,
 				Hook:    o.Name,
@@ -419,7 +477,7 @@ func Dispatch(o Options) int {
 	// agentType to "-", and PromptID/AgentTranscriptPath stay empty and are
 	// omitempty, so no record grows a field the host never sent.
 	actor, contextID, agentType := hookmatch.ResolveIdentity(payload)
-	journal(o, hookmatch.Record{
+	record := hookmatch.Record{
 		Kind:                hookmatch.KindHookRun,
 		Hook:                o.Name,
 		Outcome:             string(hookmatch.OutcomeHookRan),
@@ -430,7 +488,25 @@ func Dispatch(o Options) int {
 		ContextID:           contextID,
 		PromptID:            payload.PromptID,
 		AgentTranscriptPath: payload.AgentTranscriptPath,
-	}, res.ExitCode, elapsed)
+	}
+	if o.Host == adapter.CodexHost && event == "PreToolUse" {
+		if root, err := inv.Root(); err == nil {
+			// Incomplete metadata cannot establish doctor evidence. Preserve
+			// the guard's own outcome when registration bytes are unavailable.
+			record.SessionMetadata, _ = codexhooks.InvocationMetadata(root, inv.Version, event)
+		}
+	}
+	if res.Guard != nil {
+		guard := *res.Guard
+		record.Path = guard.Path
+		record.Detail = fmt.Sprintf("%s; denies=%d", guard.Detail(), guard.DenyCount)
+		record.Bounced = guard.Denied()
+		record.BudgetExhausted = guard.ReportOnly
+		if guard.Reason == codexhooks.GuardStateUnavailable {
+			record.Outcome = hookmatch.SessionInternalError.String()
+		}
+	}
+	journal(o, record, res.ExitCode, elapsed)
 	return res.ExitCode
 }
 
@@ -459,9 +535,22 @@ func invoke(h Handler, inv *Invocation) (res Result, panicked *recovered) {
 
 // writeReply encodes through the active host adapter and writes to stdout.
 //
-// v0.8.0 has exactly one adapter and the choice is unconditional. This is the
-// point a future multi-host dispatch plugs into — one function, not twenty-two
-// call sites (SP-004).
+// Protocol selection stays here; handlers return only host-neutral responses.
+func writeHostReply(host string, stdout, stderr io.Writer, event string, r adapter.Response) error {
+	if host != adapter.CodexHost {
+		return writeReply(stdout, stderr, event, r)
+	}
+	out, err := adapter.EncodeCodex(event, r)
+	if err != nil {
+		return err
+	}
+	if len(out) == 0 {
+		return nil
+	}
+	_, err = stdout.Write(append(out, '\n'))
+	return err
+}
+
 func writeReply(stdout, stderr io.Writer, event string, r adapter.Response) error {
 	out, err := adapter.Encode(event, r)
 	if err != nil {
@@ -495,6 +584,12 @@ func writeReply(stdout, stderr io.Writer, event string, r adapter.Response) erro
 // and duration are passed as values and stored as POINTERS, so "exited 0" is
 // distinguishable from "this record carried no exit code" (INV-013).
 func journal(o Options, r hookmatch.Record, exitCode int, d time.Duration) {
+	if err := appendJournal(o, r, exitCode, d); err != nil && o.Stderr != nil {
+		fmt.Fprintf(o.Stderr, "edikt hook %s: journal unavailable (%v); the hook ran, but its record was not written\n", r.Hook, err)
+	}
+}
+
+func appendJournal(o Options, r hookmatch.Record, exitCode int, d time.Duration) error {
 	code := exitCode
 	us := d.Microseconds()
 	r.ExitCode = &code
@@ -510,9 +605,7 @@ func journal(o Options, r hookmatch.Record, exitCode int, d time.Duration) {
 	// 2026-08-27) produced no record and no diagnostic, so the journal simply
 	// stopped growing and nothing said why. `hook report` reports staleness
 	// eventually; this names the cause at the moment it happens.
-	if err := appendFn(r); err != nil && o.Stderr != nil {
-		fmt.Fprintf(o.Stderr, "edikt hook %s: journal unavailable (%v); the hook ran, but its record was not written\n", r.Hook, err)
-	}
+	return appendFn(r)
 }
 
 func truncate(s string, n int) string {
@@ -574,4 +667,29 @@ func declaredEvent(name string, rootFn func() (string, error)) string {
 		}
 	}
 	return ""
+}
+
+// Host-specific registrations select handlers without branching inside them.
+func init() {
+	defaultRegistry.RegisterForHost(adapter.CodexHost, "session-start", codexSessionStart)
+	defaultRegistry.RegisterForHost(adapter.CodexHost, "pre-tool-use", func(inv *Invocation) Result {
+		root, err := inv.Root()
+		guard := codexhooks.GuardResult{Reason: codexhooks.GuardStateUnavailable}
+		if err == nil {
+			guard = codexhooks.Guard(root, inv.Payload)
+		}
+		return Result{Response: guard.Response(), Guard: &guard}
+	})
+}
+
+func codexSessionStart(inv *Invocation) Result {
+	root, err := inv.Root()
+	status := codexhooks.SessionStatus{Outcome: hookmatch.SessionInternalError}
+	if err == nil {
+		status = codexhooks.SessionStart(root, inv.Version, inv.Payload.TranscriptPath)
+	}
+	if inv.Payload.SessionID == "" {
+		status.Outcome = hookmatch.SessionInternalError
+	}
+	return Result{Response: adapter.Response{Message: status.Line()}, Session: &status}
 }

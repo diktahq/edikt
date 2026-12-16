@@ -107,6 +107,7 @@ Check if an argument was provided and which subcommand it is.
 3. If found:
    - Create `.claude/agents/` if it doesn't exist
    - Copy `$EDIKT_TEMPLATES/agents/{slug}.md` to `.claude/agents/{slug}.md`
+   - If `.edikt/config.yaml` lists `{slug}` under `agents.declined`, remove it from that list. The user asked for the agent, so it is no longer declined.
    - Output: `✅ Installed {slug} → .claude/agents/{slug}.md`
    - Show the agent's name and description
    - `  Next: The agent is now available for routing.`

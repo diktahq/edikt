@@ -1,0 +1,436 @@
+[
+  {
+    "name": "no modal source",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Context\nWorkers exist.",
+    "text": "Workers exist.",
+    "quote": "Workers exist.",
+    "want": [
+      "no-modal-source"
+    ]
+  },
+  {
+    "name": "polarity flip",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop.",
+    "text": "Workers MUST NOT stop.",
+    "quote": "Workers MUST stop.",
+    "want": [
+      "polarity-flip"
+    ]
+  },
+  {
+    "name": "modal strength",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers SHOULD stop.",
+    "text": "Workers MUST stop.",
+    "quote": "Workers SHOULD stop.",
+    "want": [
+      "modal-strength"
+    ]
+  },
+  {
+    "name": "unsupported qualifier",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers SHOULD stop.",
+    "text": "Workers SHOULD stop in all cases.",
+    "quote": "Workers SHOULD stop.",
+    "want": [
+      "unsupported-qualifier"
+    ]
+  },
+  {
+    "name": "dropped marker",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nEvery worker MUST stop.",
+    "text": "Workers MUST stop.",
+    "quote": "Every worker MUST stop.",
+    "want": [
+      "dropped-marker"
+    ]
+  },
+  {
+    "name": "uncovered sentence beside covered sentence",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop. Readers SHOULD wait.",
+    "text": "Workers MUST stop.",
+    "quote": "Workers MUST stop.",
+    "want": [
+      "uncovered-modal-line"
+    ]
+  },
+  {
+    "name": "affirmative control",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nEvery worker MUST stop.",
+    "text": "Every worker MUST stop.",
+    "quote": "Every worker MUST stop.",
+    "want": []
+  },
+  {
+    "name": "negative control",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nNo worker may stop.",
+    "text": "Workers MUST NOT stop.",
+    "quote": "No worker may stop.",
+    "want": []
+  },
+  {
+    "name": "never consumes negator",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nNo worker may stop.",
+    "text": "Workers NEVER stop.",
+    "quote": "No worker may stop.",
+    "want": []
+  },
+  {
+    "name": "context excluded",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Context\nReaders SHOULD wait.\nWorkers MUST stop.",
+    "text": "Workers MUST stop.",
+    "quote": "Workers MUST stop.",
+    "want": []
+  },
+  {
+    "name": "statement declarative is a rule",
+    "path": "docs/architecture/invariants/INV-control-test.md",
+    "body": "## Statement\nWorkers stop.",
+    "text": "Workers stop.",
+    "quote": "Workers stop.",
+    "want": []
+  },
+  {
+    "name": "decision declarative is a rule",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers stop.",
+    "text": "Workers stop.",
+    "quote": "Workers stop.",
+    "want": []
+  },
+  {
+    "name": "untrusted channel control",
+    "path": "docs/architecture/invariants/INV-control.md",
+    "body": "## Statement\nNo hook may emit a `systemMessage`, `additionalContext`, or other \u0043laude-facing channel whose body contains a shell command interpolating subagent-derived, file-content-derived, git-identity-derived, or otherwise attacker-influenceable text.",
+    "text": "Hooks MUST NOT emit a `systemMessage`, `additionalContext`, or other \u0043laude-facing channel whose body contains a shell command interpolating subagent-derived, file-content-derived, git-identity-derived, or otherwise attacker-influenceable text. No exceptions.",
+    "quote": "No hook may emit a `systemMessage`, `additionalContext`, or other \u0043laude-facing channel whose body contains a shell command interpolating subagent-derived, file-content-derived, git-identity-derived, or otherwise attacker-influenceable text.",
+    "want": []
+  },
+  {
+    "name": "corpus retention control",
+    "path": "docs/architecture/invariants/INV-control.md",
+    "body": "## Statement\nNo directive or prohibition body may leave the compiled corpus, and no\nsurviving body's grade may weaken from `must` to `advisory`, except through an\nexplicitly recorded removal carrying a stated reason.",
+    "text": "A directive or prohibition body MUST NOT leave the compiled corpus, and a surviving body's grade MUST NOT weaken from `must` to `advisory`, except through an explicitly recorded removal carrying a stated reason.",
+    "quote": "No directive or prohibition body may leave the compiled corpus, and no\nsurviving body's grade may weaken from `must` to `advisory`, except through an\nexplicitly recorded removal carrying a stated reason.",
+    "want": []
+  },
+  {
+    "name": "absolute qualifier control",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop.",
+    "text": "Workers MUST stop in all cases.",
+    "quote": "Workers MUST stop.",
+    "want": []
+  },
+  {
+    "name": "record carve out",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop.\n## Exceptions\nTesting.",
+    "text": "Workers MUST stop in all cases.",
+    "quote": "Workers MUST stop.",
+    "want": [
+      "unsupported-qualifier"
+    ]
+  },
+  {
+    "name": "guideline coverage",
+    "path": "docs/guidelines/workers.md",
+    "body": "## Notes\nWorkers MUST stop. Readers SHOULD wait.",
+    "text": "Workers MUST stop.",
+    "quote": "Workers MUST stop.",
+    "want": [
+      "uncovered-modal-line"
+    ]
+  },
+  {
+    "name": "qualifier No exceptions.",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers SHOULD stop.",
+    "text": "Workers SHOULD stop. No exceptions.",
+    "quote": "Workers SHOULD stop.",
+    "want": [
+      "unsupported-qualifier"
+    ]
+  },
+  {
+    "name": "qualifier does not hide a negative to affirmative flip",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST NOT stop.",
+    "text": "Workers MUST stop. No exceptions.",
+    "quote": "Workers MUST NOT stop.",
+    "want": ["polarity-flip"]
+  },
+  {
+    "name": "absolute rule ending in No exceptions",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop.",
+    "text": "Workers MUST stop. No exceptions.",
+    "quote": "Workers MUST stop.",
+    "want": []
+  },
+  {
+    "name": "source qualifier does not change polarity",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop. No exceptions.",
+    "text": "Workers MUST stop. No exceptions.",
+    "quote": "Workers MUST stop. No exceptions.",
+    "want": []
+  },
+  {
+    "name": "source qualifier cannot hide affirmative to negative flip",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop. No exceptions.",
+    "text": "No worker may stop.",
+    "quote": "Workers MUST stop. No exceptions.",
+    "want": ["polarity-flip"]
+  },
+  {
+    "name": "qualifier does not consume a dropped none marker",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop none of the testing.",
+    "text": "Workers MUST stop testing. No exceptions.",
+    "quote": "Workers MUST stop none of the testing.",
+    "want": ["polarity-flip", "dropped-marker"]
+  },
+  {
+    "name": "source qualifier does not prevent consumed negator",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nNo worker may stop. No exceptions.",
+    "text": "Workers MUST NOT stop.",
+    "quote": "No worker may stop. No exceptions.",
+    "want": []
+  },
+  {
+    "name": "qualifier matching ignores case and whitespace",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop.",
+    "text": "Workers MUST stop. NO\n\tEXCEPTIONS.",
+    "quote": "Workers MUST stop.",
+    "want": []
+  },
+  {
+    "name": "qualifier without exception",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers SHOULD stop.",
+    "text": "Workers SHOULD stop. without exception",
+    "quote": "Workers SHOULD stop.",
+    "want": [
+      "unsupported-qualifier"
+    ]
+  },
+  {
+    "name": "qualifier under any circumstances",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers SHOULD stop.",
+    "text": "Workers SHOULD stop. under any circumstances",
+    "quote": "Workers SHOULD stop.",
+    "want": [
+      "unsupported-qualifier"
+    ]
+  },
+  {
+    "name": "marker all",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop all testing.",
+    "text": "Workers MUST stop testing.",
+    "quote": "Workers MUST stop all testing.",
+    "want": [
+      "dropped-marker"
+    ]
+  },
+  {
+    "name": "marker each",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop each testing.",
+    "text": "Workers MUST stop testing.",
+    "quote": "Workers MUST stop each testing.",
+    "want": [
+      "dropped-marker"
+    ]
+  },
+  {
+    "name": "marker any",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop any testing.",
+    "text": "Workers MUST stop testing.",
+    "quote": "Workers MUST stop any testing.",
+    "want": [
+      "dropped-marker"
+    ]
+  },
+  {
+    "name": "marker none",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop none testing.",
+    "text": "Workers MUST stop testing.",
+    "quote": "Workers MUST stop none testing.",
+    "want": [
+      "polarity-flip",
+      "dropped-marker"
+    ]
+  },
+  {
+    "name": "marker only",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop only testing.",
+    "text": "Workers MUST stop testing.",
+    "quote": "Workers MUST stop only testing.",
+    "want": [
+      "dropped-marker"
+    ]
+  },
+  {
+    "name": "marker except",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop except testing.",
+    "text": "Workers MUST stop testing.",
+    "quote": "Workers MUST stop except testing.",
+    "want": [
+      "dropped-marker"
+    ]
+  },
+  {
+    "name": "marker unless",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop unless testing.",
+    "text": "Workers MUST stop testing.",
+    "quote": "Workers MUST stop unless testing.",
+    "want": [
+      "dropped-marker"
+    ]
+  },
+  {
+    "name": "marker without",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop without testing.",
+    "text": "Workers MUST stop testing.",
+    "quote": "Workers MUST stop without testing.",
+    "want": [
+      "dropped-marker"
+    ]
+  },
+  {
+    "name": "marker only when",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop only when testing.",
+    "text": "Workers MUST stop testing.",
+    "quote": "Workers MUST stop only when testing.",
+    "want": [
+      "dropped-marker"
+    ]
+  },
+  {
+    "name": "marker other than",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop other than testing.",
+    "text": "Workers MUST stop testing.",
+    "quote": "Workers MUST stop other than testing.",
+    "want": [
+      "dropped-marker"
+    ]
+  },
+  {
+    "name": "negation is not consumed by weaker advice",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nNo worker may stop.",
+    "text": "Workers SHOULD NOT stop.",
+    "quote": "No worker may stop.",
+    "want": [
+      "modal-strength",
+      "dropped-marker"
+    ]
+  },
+  {
+    "name": "covered second sentence does not hide first",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Enforcement\nWorkers MUST stop. Readers SHOULD wait.",
+    "text": "Readers SHOULD wait.",
+    "quote": "Readers SHOULD wait.",
+    "want": [
+      "uncovered-modal-line"
+    ]
+  },
+  {
+    "name": "fenced heading is not a section",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Context\n```text\n## Decision\nWorkers MUST stop.\n```\nReaders SHOULD wait.",
+    "text": "Readers SHOULD wait.",
+    "quote": "Readers SHOULD wait.",
+    "want": []
+  },
+  {
+    "name": "wrapped sentence is covered",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nEvery worker MUST\nstop.",
+    "text": "Every worker MUST stop.",
+    "quote": "Every worker MUST stop.",
+    "want": []
+  },
+  {
+    "name": "absolute exception control",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop unless testing.",
+    "text": "Workers MUST stop unless testing.",
+    "quote": "Workers MUST stop unless testing.",
+    "want": []
+  },
+  {
+    "name": "record carve out except",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop.\n## Context\nNotes except testing.",
+    "text": "Workers MUST stop in all cases.",
+    "quote": "Workers MUST stop.",
+    "want": [
+      "unsupported-qualifier"
+    ]
+  },
+  {
+    "name": "record carve out unless",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop.\n## Context\nNotes unless testing.",
+    "text": "Workers MUST stop in all cases.",
+    "quote": "Workers MUST stop.",
+    "want": [
+      "unsupported-qualifier"
+    ]
+  },
+  {
+    "name": "record carve out only when",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop.\n## Context\nNotes only when testing.",
+    "text": "Workers MUST stop in all cases.",
+    "quote": "Workers MUST stop.",
+    "want": [
+      "unsupported-qualifier"
+    ]
+  },
+  {
+    "name": "closed exception heading",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers MUST stop.\n## Exceptions ##\nTesting.",
+    "text": "Workers MUST stop in all cases.",
+    "quote": "Workers MUST stop.",
+    "want": [
+      "unsupported-qualifier"
+    ]
+  },
+  {
+    "name": "qualifier requires the listed phrase",
+    "path": "docs/architecture/decisions/record.md",
+    "body": "## Decision\nWorkers SHOULD stop.",
+    "text": "Workers SHOULD stop. No exceptions are documented.",
+    "quote": "Workers SHOULD stop.",
+    "want": [
+      "polarity-flip"
+    ]
+  }
+]

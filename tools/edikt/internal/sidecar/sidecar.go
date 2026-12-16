@@ -28,6 +28,9 @@ const SchemaVersion = 1
 // two versions cannot be judged by different code paths.
 const SchemaVersionV2 = 2
 
+// SchemaVersionV3 carries stable rule identities and increment-only counters.
+const SchemaVersionV3 = 3
+
 var (
 	topicRe  = regexp.MustCompile(`^[a-z][a-z0-9-]{0,39}$`)
 	signalRe = regexp.MustCompile(`^[a-z0-9][a-z0-9 _.-]*$`)
@@ -47,9 +50,13 @@ var validScopePhases = map[string]bool{
 // keys (source_hash, agent_prompt_version, directives_hash) raise a parse
 // error rather than being silently dropped.
 type Sidecar struct {
-	SchemaVersion int    `yaml:"schema_version"`
-	Topic         string `yaml:"topic"`
-	Path          string `yaml:"path"`
+	NextRuleSeq   int `yaml:"next_rule_seq,omitempty"`
+	NextManualSeq int `yaml:"next_manual_seq,omitempty"`
+	// ManualDirectiveIDs runs parallel to the manual text projection in v3.
+	ManualDirectiveIDs []string `yaml:"-"`
+	SchemaVersion      int      `yaml:"schema_version"`
+	Topic              string   `yaml:"topic"`
+	Path               string   `yaml:"path"`
 
 	// BodyDigest is the hex SHA-256 of the parent .md body after whitespace
 	// normalization, recorded at extraction time (ADR-053). It powers the
@@ -122,6 +129,9 @@ type Sidecar struct {
 	// Populated by migrate_sidecars from the legacy sentinel block on upgrade.
 	ManualDirectives     []string `yaml:"manual_directives,omitempty"`
 	SuppressedDirectives []string `yaml:"suppressed_directives,omitempty"`
+
+	// SuppressedProhibitions are exact texts subtracted from Prohibitions at compile time.
+	SuppressedProhibitions []string `yaml:"suppressed_prohibitions,omitempty"`
 
 	// Aggregated at gov:compile time into governance.md's ## Reminders and
 	// ## Verification Checklist sections. Populated by sidecar-extractor from
@@ -237,6 +247,8 @@ type ProposedRemoval struct {
 
 // Directive is one rule extracted from the parent .md.
 type Directive struct {
+	ID            string        `yaml:"id,omitempty"`
+	Carried       bool          `yaml:"carried,omitempty"`
 	Text          string        `yaml:"text"`
 	SourceExcerpt SourceExcerpt `yaml:"source_excerpt,omitempty"`
 
@@ -506,6 +518,8 @@ type SourceExcerpt struct {
 // carries a stable label for the rejected option so doctor and migration
 // tooling can identify the source (e.g. "rejected_option_a").
 type Prohibition struct {
+	ID            string        `yaml:"id,omitempty"`
+	Carried       bool          `yaml:"carried,omitempty"`
 	Text          string        `yaml:"text"`
 	SourceExcerpt SourceExcerpt `yaml:"source_excerpt,omitempty"`
 
@@ -660,14 +674,14 @@ func findToolCallMarkup(path string) (string, int) {
 
 // Validate enforces schema constraints not captured by structural decode.
 func (s *Sidecar) Validate() error {
-	if s.SchemaVersion != SchemaVersion && s.SchemaVersion != SchemaVersionV2 {
-		return fmt.Errorf("schema_version: got %d, want %d or %d", s.SchemaVersion, SchemaVersion, SchemaVersionV2)
+	if s.SchemaVersion != SchemaVersion && s.SchemaVersion != SchemaVersionV2 && s.SchemaVersion != SchemaVersionV3 {
+		return fmt.Errorf("schema_version: got %d, want %d, %d or %d", s.SchemaVersion, SchemaVersion, SchemaVersionV2, SchemaVersionV3)
 	}
 	// A v2 document must actually use the v2 shape. Accepting a v2 stamp on a
 	// document whose directives still carry the singular key would let a
 	// half-migrated sidecar pass as migrated — the failure mode the version
 	// bump exists to make visible.
-	if s.SchemaVersion == SchemaVersionV2 {
+	if s.SchemaVersion >= SchemaVersionV2 {
 		for i, d := range s.Directives {
 			if len(d.SourceExcerpts) == 0 && d.SourceExcerpt != (SourceExcerpt{}) {
 				return fmt.Errorf("directives[%d]: schema_version 2 but still carries singular source_excerpt; run `edikt migrate lift`", i)
@@ -677,6 +691,11 @@ func (s *Sidecar) Validate() error {
 			if len(pr.SourceExcerpts) == 0 && pr.SourceExcerpt != (SourceExcerpt{}) {
 				return fmt.Errorf("prohibitions[%d]: schema_version 2 but still carries singular source_excerpt; run `edikt migrate lift`", i)
 			}
+		}
+	}
+	if s.SchemaVersion == SchemaVersionV3 {
+		if err := s.validateIdentities(); err != nil {
+			return err
 		}
 	}
 	if s.Topic == "" {

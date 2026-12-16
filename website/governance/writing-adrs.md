@@ -77,7 +77,7 @@ Can you check compliance with a grep command or code review with specific criter
 | "Tests should be thorough" | "Every repository method MUST have a test that rejects empty tenant ID" |
 | "The API should handle errors" | "No handler returns `err.Error()` to the client" |
 
-The compile pipeline generates verification checklist items from verifiable directives. Unverifiable ones get flagged by `/edikt:adr:review`.
+The compile pipeline stores verification items from verifiable directives in sidecars for verification tooling and scoring; topic files and skill packages omit them. Unverifiable ones get flagged by `/edikt:adr:review`.
 
 ## Check your ADR quality
 

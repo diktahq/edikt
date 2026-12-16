@@ -25,18 +25,17 @@ manifest is what compile actually produced; a directory walk finds orphans left
 by a renamed topic and misses anything rendered elsewhere, so a grade taken
 from a walk is a grade of a set nobody rendered.
 
-Compiled governance is delivered across four surfaces:
+Compiled governance is delivered across three surfaces:
 
 - The **ambient core** (`kind: ambient-core`) — the only text loaded on every
   edit. It holds the non-negotiable constraints and a topic index saying when
   each topic matters. **There is no routing table**: the signal→file mapping was
   retired with the tier-3 render, and the registry description is what a reader
   now routes on.
-- **Topic files** (`kind: topic-file`) — full directives for one subject.
+- **Topic files** (`kind: topic-file`) — full directives for one subject, including
+  path-scoped guidance loaded when a matching path is touched.
 - **Skill packages** (`kind: skill-package`) — topical guidance, loaded on
   demand by trigger.
-- The **directive index** (`kind: directive-index`) — path-scoped entries
-  delivered at write time by the hook tier. Grade is PINNED here.
 
 The six dimensions below judge how well that material is organised, worded,
 prioritised, described, tiered, and de-duplicated.
@@ -144,16 +143,16 @@ read anything else.
 *Is each directive delivered on the surface its scope justifies?*
 
 A rule that applies to every edit belongs in the ambient core. A rule scoped to
-paths belongs in the directive index, delivered at write time. A rule that is
-topical guidance belongs in a skill package. Mis-tiering is invisible in any
-single file and is exactly what the four-surface render exists to get right.
+paths belongs in its topic file, loaded when a matching path is touched. A rule
+that is topical guidance belongs in a skill package. Mis-tiering is invisible in
+any single file and is exactly what the compiled render exists to get right.
 
 - **0** — Path-scoped rules sit in the ambient core (paid for on every edit and
   read by nobody who needs them), or universal MUSTs are buried behind a
   trigger where a reader may never load them.
 - **5** — Broadly right, with a handful of rules on the wrong surface.
 - **10** — Every directive's surface matches its scope: universal in ambient,
-  path-scoped in the index, topical in a skill.
+  path-scoped in its topic file, topical in a skill.
 
 ## Dimension 6 — No double loading
 

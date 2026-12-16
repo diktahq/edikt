@@ -3,12 +3,15 @@
 In v0.6.0, every governed artifact — every ADR, Invariant Record, and guideline — has a co-located sidecar that holds its compiled directives. edikt only ever writes to the sidecar. Your prose `.md` is never touched by `gov:compile`.
 
 ```text
-docs/architecture/decisions/
-├── ADR-001-api-versioning.md          ← you write this. edikt never touches it.
-└── ADR-001-api-versioning.edikt.yaml  ← edikt writes this. directives live here.
+api-design.md          ← you write the prose
+api-design.edikt.yaml  ← edikt writes the rules
 ```
 
-The sidecar is a YAML file co-located with the artifact, sharing its base name. It conforms to `templates/schemas/gov-sidecar.v2.schema.json` (`schema_version: 2`). v2 replaced v1's singular `source_excerpt` with `source_excerpts[]` — an ordered array of 1..N anchors per directive — and added an optional `actor_scope: true` field marking a directive whose subject is an edikt-internal operation rather than file content a human edit could violate. A v1-shaped sidecar must be migrated (`bin/edikt migrate to-v2`) before it validates.
+The YAML sidecar shares the artifact's base name and conforms to
+`templates/schemas/gov-sidecar.v3.schema.json` (`schema_version: 3`). Schema 3
+adds stable rule identities and per-record counters. Schema 2 introduced the
+multi-anchor `source_excerpts[]` shape; migrate older shapes first, then use
+[`migrate to-v3`](/commands/migrate#edikt-migrate-to-v3) to add identities.
 
 ## Why this exists
 
@@ -24,49 +27,73 @@ The sidecar pattern makes the boundary structural. Two files, two writers: you o
 ## What's in a sidecar
 
 ```yaml
-schema_version: 2
-topic: hooks
-path: ADR-003-database-choice.md
-signals:
-  - hook
-  - posttooluse
-  - sentinel
+schema_version: 3
+next_rule_seq: 2
+next_manual_seq: 2
+topic: api
+path: api-design.md
+signals: [api]
 directives:
-  - text: "Use PostToolUse hooks for auto-formatting after Write or Edit."
+  - id: GL-api-design.R1
+    text: "Public API routes MUST be versioned."
     source_excerpts:
-      - line_start: 87
-        line_end: 89
-        quote: "Use PostToolUse hooks for auto-formatting after Write or Edit. Fire only on known source file extensions."
-    verify: "grep -q 'PostToolUse' .claude/hooks/post-tool-use.sh"
-  - text: "CLAUDE.md sentinels use visible markdown link reference definitions."
-    actor_scope: true
-    source_excerpts:
-      - line_start: 142
-        line_end: 144
-        quote: "CLAUDE.md sentinels use visible markdown link reference definitions: `[edikt:start]: #` and `[edikt:end]: #`. NEVER use HTML comment sentinels."
-verification:
-  - text: "[ ] /post-tool-use.sh references PostToolUse"
-    verify: "grep -q 'PostToolUse' .claude/hooks/post-tool-use.sh"
+      - line_start: 8
+        line_end: 8
+        quote: "Public API routes MUST be versioned."
+manual_directives:
+  - id: GL-api-design.M1
+    text: "API reviews MUST include compatibility checks."
 ```
 
 | Field | What it is |
 |---|---|
-| `schema_version` | `2`. Bumped only when compile needs structural changes older tooling cannot read. |
-| `topic` | Kebab-case topic slug. Drives topic-grouped rule files in `.claude/rules/governance/`. |
-| `path` | Relative path to the parent `.md`. Doctor verifies it resolves to the sibling. |
-| `signals` | Domain keywords, lowercase and deduplicated. Legacy field — the routing table they fed was retired under ADR-059; topic membership is now driven by `paths:` matching and skill-package trigger descriptions instead. |
-| `directives[].text` | The directive sentence (≤ 200 chars). |
-| `directives[].source_excerpts[]` | An ordered array of 1..N verbatim quotes from the prose body, each with its own line range. v2 replaced v1's singular `source_excerpt` so a directive whose meaning spans separate sentences can anchor to all of them. Used by `:review` to detect drift. |
-| `directives[].actor_scope` | **Optional v2** — `true` marks a directive whose subject is an edikt-internal operation (the compile pipeline, `migrate`, `upgrade`) rather than file content a human edit could violate. It was the per-directive opt-out from the channel that delivered rules as an edit landed (ADR-065); that channel is retired (ADR-083), so the field no longer changes where a directive renders. It is preserved on the sidecar rather than re-derived. |
-| `directives[].verify` | **Optional v0.6.0** — a single shell command run by `bin/edikt verify gov <ID>`. Exit 0 = the directive holds; non-zero = the directive is violated. Omit when no mechanical check is possible — the field stays absent, not empty. Same optional field is available on `prohibitions[].verify` and on the structured form of `verification[]` items. |
+| `schema_version` | `3`; the sidecar schema version is separate from the rendered output's `compile_schema_version`. |
+| `path` | Relative path to the parent `.md`; doctor verifies that it resolves to the sibling. |
+| `topic` / `signals` | Topic slug for delivery grouping, and legacy domain keywords. |
+| `directives[].id` / `prohibitions[].id` | Stable `<record-id>.R<n>` identity. Both lists share one sequence. |
+| `manual_directives[]` | Objects with `id: <record-id>.M<n>` and `text`, using a separate sequence. |
+| `next_rule_seq` / `next_manual_seq` | Next unused positive integers, strictly above every corresponding number already used. Never lower them or recycle an identity. |
+| `directives[].text` | The rule delivered to the model. |
+| `source_excerpts[]` | One or more source quotes with line ranges; the binary locates the quotes in the prose. |
+| `carried` | Optional boolean on an automatic directive or prohibition: an old rule retained when extraction could not match its source uniquely. |
+| `actor_scope` | Optional metadata identifying an edikt operation as the subject; retained across extraction. |
+| `verify` | Optional mechanical check on directives, prohibitions, or structured verification items. Omit it when no check is available. |
 
-What's **not** in the sidecar: hashes. `source_hash`, `directives_hash`, `agent_prompt_version` — all forbidden at the root. Hashes are recomputed on read at compile time, so commits never carry a stale hash.
+Numbered records use their record id as the prefix. Slug-named guidelines use
+`GL-<slug>`: `api-design.md` produces `GL-api-design.R1`, with manual rules such
+as `GL-api-design.M1`.
+
+### Rules kept across extractions
+
+The binary assigns identities; the extractor supplies source quotes, not ids.
+A sentence is a rule if it has modal wording or sits in an invariant's
+**Statement** or an ADR's **Decision** section. Elsewhere, sentences without
+modal wording are context and do not receive rule ids.
+
+Re-extraction matches rules by their located source quotes. A matching rule
+keeps its identity and approvals. New rules consume the next counter value;
+unmatched old rules remain with `carried: true` rather than disappearing.
+Manual rules remain intact. Removing a source sentence does not silently delete
+its rule: review the retained entry and record an explicit removal with a reason
+when retirement is intended.
+
+Quote lookup collapses runs of whitespace to one space, so wrapping or indentation
+alone does not change identity. Punctuation and Markdown markers remain literal.
+Generation and drift checks use the same whitespace-normalised lookup.
+
+A quote found twice (or more) is ambiguous. An unresolved carried rule or an
+ambiguous quote produces a `rule-source-missing` warning, not an automatic
+re-extraction loop. Read the source and use a longer unique quote, then run the
+record's per-artifact compile. A non-carried quote found nowhere is **stale** and
+makes `gov compile --check` exit 1; the carried-rule warning alone does not.
+
+Forbidden legacy hash fields: `source_hash`, `directives_hash`, `agent_prompt_version` — all forbidden at the root. `body_digest` is a separate committed baseline for advisory body drift, not a replacement for source-quote checks.
 
 ### `verify:` and the completion-evidence discipline
 
 Every claim-bearing slot in a sidecar — `directives[]`, `prohibitions[]`, structured `verification[]` on gov; `requirements[]` and `acceptance_criteria[]` on PRD and SPEC — MAY carry an optional `verify:` field. The runner (`bin/edikt verify gov|prd|spec <ID>`) executes each one via `bash -c` with a 30-second timeout. Exit 0 is a pass, non-zero is a fail, and missing means "skipped".
 
-The discipline is wired into every completion-claiming path: `/edikt:sdlc:prd ship` refuses on failure, and drift folds failures into its report. `gov compile` runs the post-merge verify and prints its result but does not fail on it — its exit code answers only whether the render succeeded, since the phase-end reviewer is the one verification surface (ADR-083). The doctor's "Sidecar Verify Coverage" line surfaces gaps as soft warnings — never blocks. See [`edikt verify`](/commands/verify) for the full contract.
+The discipline is wired into every completion-claiming path: `/edikt:sdlc:prd ship` refuses on failure, and drift folds failures into its report. `gov compile` runs the post-merge verify and prints its result but does not fail on it — its exit code answers only whether the render succeeded, since the phase-end reviewer is the one verification surface. The doctor's "Sidecar Verify Coverage" line surfaces gaps as soft warnings — never blocks. See [`edikt verify`](/commands/verify) for the full contract.
 
 ## When sidecars regenerate
 
@@ -74,7 +101,7 @@ The discipline is wired into every completion-claiming path: `/edikt:sdlc:prd sh
 |---|---|---|
 | New artifact | `/edikt:adr:new`, `/edikt:invariant:new`, `/edikt:guideline:new` | Creates the `(.md, .edikt.yaml)` pair atomically via a forked subagent with a locked extraction prompt. |
 | Manual refresh | `/edikt:adr:compile <id>`, `/edikt:invariant:compile <id>`, `/edikt:guideline:compile <id>` | Regenerates exactly one sidecar. Idempotent — running twice on an unchanged body produces a byte-equal sidecar. |
-| Compile auto-resync | `/edikt:gov:compile` Phase A | Detects stale sidecars (body hash mismatch) and dispatches per-artifact `:compile` commands in parallel (concurrency 8). |
+| Compile auto-resync | `/edikt:gov:compile` Phase A | Detects stale sidecars (unresolved non-carried source quotes) and dispatches per-artifact `:compile` commands in parallel (concurrency 8). |
 
 The dispatcher is always the same: the `sidecar-extractor` agent runs in a forked subagent with a single artifact path, a locked prompt, `Read + Write` tools, and `maxTurns: 1`. The locking prevents prompt drift; the forking prevents cross-artifact contamination.
 
@@ -108,22 +135,25 @@ Not every topic renders a topic file: a topic whose contributing sidecars declar
 
 A sidecar's `Directives`/`Prohibitions` text contributes to its topic file's compiled-directives region whether or not that sidecar declares `paths:` — the topic file carries every directive of its topic, so an empty region between the open and close sentinel markers means a topic with no directives at all.
 
-That is the opposite of what v0.8.x did. Under ADR-066's single-home rule a `paths:`-declaring sidecar sent its directive text to `directive-index.yaml` alone, to be delivered as a matching edit landed, and a thoroughly-scoped corpus therefore rendered topic files whose compiled-directives regions were empty by design. That surface is retired (ADR-083) and its entries were re-homed into the topic files; `delivery-map.yaml` kept the routing record, without the directive text.
+That is the opposite of what v0.8.x did. Under the old single-home rule a `paths:`-declaring sidecar sent its directive text to `directive-index.yaml` alone, to be delivered as a matching edit landed, and a thoroughly-scoped corpus therefore rendered topic files whose compiled-directives regions were empty by design. That surface is retired and its entries were re-homed into the topic files; `delivery-map.yaml` kept the routing record, without the directive text.
 
 Each topic file carries a `_fingerprint:` field in its frontmatter — a sorted SHA-256 of the contributing sidecar paths and content hashes. If a single sidecar changes, only its topic file rerenders; every other topic file is byte-equal across the two compiles. This keeps `git diff` legible after edits. `manifest.yaml` gives the same freshness guarantee across the whole render: it lists every surface's SHA-256 with no timestamp field, so it is byte-identical for byte-identical input.
 
 ## Editing rules manually
 
-The sidecar is YAML, so you can edit it directly. Two cases come up in practice:
+Add hand-authored obligations to `manual_directives` as `id`/`text` objects,
+using the next `.M<n>` identity and advancing `next_manual_seq`. Their text must
+use binding modal wording such as MUST, MUST NOT, REQUIRED, SHALL, or SHALL NOT.
+Re-extraction preserves these entries.
 
-- **Suppressing a generated rule.** Delete the entry from `directives[]`. Re-running `/edikt:adr:compile` regenerates it from the prose, so this only sticks if you also change the prose. For permanent suppression, either remove the source language from the prose body, or open an `:override` mechanism (deferred to a later release — until then, edit the prose).
-- **Adding a rule compile missed.** Add an entry to `directives[]` with a `source_excerpts[]` entry quoting the prose line that justifies it. `/edikt:<type>:review` will cross-check that the quote still appears in the body and warn on drift.
-
-The sidecar is not a place to write rules that have no prose backing. `:review` will flag those as "extra in sidecar." If a rule is real, document it in the prose body and re-run compile.
+Review generated rules against their source before changing them. Re-extraction
+preserves old rules, so deleting prose is not a removal mechanism. Use an explicit
+removal carrying a reason when a rule should retire. Accepted ADR prose remains
+immutable; use its lifecycle process rather than rewriting the accepted decision.
 
 ## Doctor checks
 
-`/edikt:doctor` runs five sidecar-health checks:
+`/edikt:doctor` runs sidecar-health checks:
 
 | Check | Severity |
 |---|---|
@@ -131,23 +161,25 @@ The sidecar is not a place to write rules that have no prose backing. `:review` 
 | `MISSING` — `.md` with no sibling `.edikt.yaml` | Hard fail |
 | `PATH MISMATCH` — sidecar's `path:` doesn't resolve to the sibling | Hard fail |
 | Schema validation failure | Hard fail |
+| `rule-id-duplicate` / `rule-id-counter-low` | Hard fail; run `gov compile --skip-verify` to repair identities and counters |
+| `rule-source-missing` — carried rule or quote found more than once | Warning; review the source and re-extract the record |
 | `directives: []` — empty sidecar (deliberately or after edit) | Soft warning |
 
-The soft warning catches sidecars that lost their directives after a prose rewrite — a signal that you may want to re-run `:compile`.
+The empty-directives warning prompts a source review; retained carried rules remain visible even after a prose rewrite.
 
 ## Migration from legacy in-body blocks
 
-v0.6.0 reads sidecars only — there is no fallback to in-body sentinels. The first time you upgrade a project, `/edikt:upgrade` detects legacy `[edikt:directives:start]` blocks and offers `edikt migrate sidecars`. The migration:
+v0.6.0 reads sidecars only — there is no fallback to in-body sentinels. The first time you upgrade a project, `/edikt:upgrade` detects legacy `[edikt:directives:start]` blocks and points to `/edikt:migrate`, which runs `edikt migrate lift` (`migrate sidecars` is a deprecated alias). The migration:
 
 - Lifts existing sentinel blocks into co-located sidecars
 - Detects schema version per-artifact (v0.4.3 `content_hash:` legacy vs v0.5.x/v0.6.0-rc1 `source_hash:`)
 - Removes the in-body block from each `.md` only after the sidecar writes successfully
-- Skips known doc-mention files (files that reference the old format, SPEC-* files) and any sentinel block that lives inside a fenced code region
+- Walks only the decisions, invariants and guidelines directories; skips `README.md` and `TEMPLATE.md`, superseded or deprecated records, files that opt out (`migration: skip`, `documents_legacy_format: true` or `sidecar: skip` in frontmatter, or a `<!-- edikt:migration:skip -->` / `<!-- edikt:sidecar:skip -->` comment), and any sentinel block that lives inside a fenced code region (see [Skip list and fence detection](/commands/migrate#skip-list-and-fence-detection))
 
-If you decline the prompt, `/edikt:gov:compile` refuses with a single-line actionable error directing you to `/edikt:upgrade`. There is no double-parser window.
+Until `/edikt:migrate` has run, `/edikt:gov:compile` refuses with a single-line actionable error. `/edikt:upgrade` does not lift the blocks: it detects them and points to `/edikt:migrate`. There is no double-parser window.
 
 The full walkthrough is in [Sidecar Migration](/guides/sidecar-migration).
 
 ## Reference
 
-- Schema: `templates/schemas/gov-sidecar.v2.schema.json`
+- Schema: `templates/schemas/gov-sidecar.v3.schema.json`

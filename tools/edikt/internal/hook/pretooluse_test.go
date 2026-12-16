@@ -174,3 +174,77 @@ func truncateForMsg(s string) string {
 }
 
 var _ = filepath.Join
+
+func TestSentinelScopeIncludesAgentsMd(t *testing.T) {
+	root := t.TempDir()
+	t.Chdir(root)
+	t.Setenv("EDIKT_COMPILE_IN_PROGRESS", "")
+	t.Setenv("EDIKT_MIGRATION_IN_PROGRESS", "")
+	t.Setenv("_EDIKT_SKIP_SENTINEL_GUARD", "")
+	path := filepath.Join(root, "AGENTS.md")
+	body := "user preface\n[edikt:agents:start]: #\nmanaged text\n[edikt:agents:end]: #\n\nuser tail\n"
+	if err := os.WriteFile(path, []byte(body), 0644); err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, old, compile string
+		deny               bool
+	}{
+		{"overlap", "managed text", "", true},
+		{"outside", "user tail", "", false},
+		{"compile", "managed text", "1", false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			t.Setenv("EDIKT_COMPILE_IN_PROGRESS", tc.compile)
+			res := preToolUse(&Invocation{Name: "pre-tool-use", Payload: adapter.Payload{ToolName: "Edit", FilePath: path, OldString: tc.old, NewString: "replacement"}})
+			if got := res.Response.Decision == adapter.DecisionDeny; got != tc.deny {
+				t.Fatalf("deny=%v, want %v: %+v", got, tc.deny, res.Response)
+			}
+		})
+	}
+}
+
+// Init/upgrade resolve CLAUDE.md -> AGENTS.md before calling Edit. Fire the
+// guard on that resolved path: adding the separate block must be allowed,
+// while the compiled agents region must remain protected.
+func TestPreToolUseResolvedClaudeSymlinkRegions(t *testing.T) {
+	root := plantManagedProject(t)
+	path := filepath.Join(root, "AGENTS.md")
+	body := "# Project\n\n[edikt:agents:start]: #\ncompiled rules\n[edikt:agents:end]: #\n\nuser tail\n"
+	if err := os.WriteFile(path, []byte(body), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Remove(filepath.Join(root, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink("AGENTS.md", filepath.Join(root, "CLAUDE.md")); err != nil {
+		t.Fatal(err)
+	}
+	resolved, err := filepath.EvalSymlinks(filepath.Join(root, "CLAUDE.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, tc := range []struct {
+		name, old, replacement string
+		deny                   bool
+	}{
+		{"add separate claude block", "user tail", "user tail\n\n[edikt:start]: #\ninit rules\n[edikt:end]: #", false},
+		{"change compiled agents block", "compiled rules", "changed rules", true},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			res := preToolUse(editOf(resolved, tc.old, tc.replacement))
+			if got := res.Response.Decision == adapter.DecisionDeny; got != tc.deny {
+				t.Fatalf("Edit path=%q old_string=%q new_string=%q: deny=%v, want %v: %+v", resolved, tc.old, tc.replacement, got, tc.deny, res.Response)
+			}
+			if !tc.deny && !res.Response.ContinueTrue {
+				t.Fatalf("expected explicit allow, got %+v", res.Response)
+			}
+			if !tc.deny {
+				// The next payload sees both regions coexisting in AGENTS.md.
+				if err := os.WriteFile(resolved, []byte(strings.Replace(body, tc.old, tc.replacement, 1)), 0o644); err != nil {
+					t.Fatal(err)
+				}
+			}
+		})
+	}
+}

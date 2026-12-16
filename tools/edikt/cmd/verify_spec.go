@@ -14,6 +14,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"time"
 
 	"github.com/diktahq/edikt/tools/edikt/internal/verify"
 	"github.com/spf13/cobra"
@@ -30,9 +31,10 @@ type specSidecar struct {
 }
 
 type specRequirement struct {
-	ID     string `yaml:"id"`
-	Text   string `yaml:"text"`
-	Verify string `yaml:"verify"`
+	ID       string `yaml:"id"`
+	Text     string `yaml:"text"`
+	Verify   string `yaml:"verify"`
+	TimeoutS int    `yaml:"timeout_s,omitempty"`
 
 	// SPEC-009 Plan G — cheat-rate scoring metadata. Optional;  // edikt-guard:allow
 	// populated only when the SR carries a behavioral verify the
@@ -45,11 +47,12 @@ type specRequirement struct {
 }
 
 type specAcceptanceCri struct {
-	ID     string `yaml:"id"`
-	Given  string `yaml:"given"`
-	When   string `yaml:"when"`
-	Then   string `yaml:"then"`
-	Verify string `yaml:"verify"`
+	ID       string `yaml:"id"`
+	Given    string `yaml:"given"`
+	When     string `yaml:"when"`
+	Then     string `yaml:"then"`
+	Verify   string `yaml:"verify"`
+	TimeoutS int    `yaml:"timeout_s,omitempty"`
 
 	// SPEC-009 Plan G — cheat-rate scoring metadata. Optional.  // edikt-guard:allow
 	VerifyKind            string `yaml:"verify_kind,omitempty"`
@@ -138,11 +141,18 @@ func loadSPECSidecar(path string) (*specSidecar, error) {
 
 func runSPECVerifies(sc *specSidecar, projectRoot string) []verify.Result {
 	var results []verify.Result
-	opts := verify.RunOptions{Cwd: projectRoot}
 	for _, r := range sc.Requirements {
+		opts := verify.RunOptions{Cwd: projectRoot}
+		if r.TimeoutS > 0 {
+			opts.Timeout = time.Duration(r.TimeoutS) * time.Second
+		}
 		results = append(results, verify.RunOne(r.ID, r.Text, r.Verify, opts))
 	}
 	for _, c := range sc.Criteria {
+		opts := verify.RunOptions{Cwd: projectRoot}
+		if c.TimeoutS > 0 {
+			opts.Timeout = time.Duration(c.TimeoutS) * time.Second
+		}
 		statement := fmt.Sprintf("Given %s; When %s; Then %s", c.Given, c.When, c.Then)
 		results = append(results, verify.RunOne(c.ID, statement, c.Verify, opts))
 	}

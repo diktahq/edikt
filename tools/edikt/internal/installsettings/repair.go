@@ -4,20 +4,22 @@ import (
 	"encoding/json"
 	"fmt"
 	"os"
-	"path/filepath"
 	"strings"
 )
 
 // RepairReport says what Repair changed, by name, so the caller prints a
 // line per repair and nothing when there was nothing to repair.
 type RepairReport struct {
-	Substituted int  // occurrences of ${EDIKT_HOOK_DIR} replaced
-	AddedType   bool // statusLine.type inserted
+	Substituted int      // occurrences of ${EDIKT_HOOK_DIR} replaced
+	AddedType   bool     // statusLine.type inserted
+	Permissions []string // rejected permission values repaired, in report order
 }
 
-func (r RepairReport) Empty() bool { return r.Substituted == 0 && !r.AddedType }
+func (r RepairReport) Empty() bool {
+	return r.Substituted == 0 && !r.AddedType && len(r.Permissions) == 0
+}
 
-// Repair fixes the two mechanical defects a shipped settings.json is known to
+// Repair fixes the mechanical defects a shipped settings.json is known to
 // carry, in place, without touching anything else in the file:
 //
 //   - a literal ${EDIKT_HOOK_DIR} left unsubstituted in a hook command. The
@@ -26,16 +28,20 @@ func (r RepairReport) Empty() bool { return r.Substituted == 0 && !r.AddedType }
 //     the empty string and every hook fails with "/<hook>.sh: No such file or
 //     directory". Every occurrence is replaced with opts.HookDir, and
 //   - a statusLine object with no type key (the host refuses to load the
-//     whole file); "type": "command" is inserted.
+//     whole file); "type": "command" is inserted, and
+//   - rejected permission values: askBeforeAllow becomes default; the exact
+//     WebFetch(http://**) deny and WebFetch(https://**) allow are removed.
 //
 // It lived in /edikt:upgrade's prose as two "auto-repair before continuing"
 // pre-flights. Moving it here keeps doctor read-only — doctor names this verb
 // as the remedy — and gives the repair one implementation, tested. The file is
 // rewritten only when something changed, atomically, and the managed-region
-// sidecar is recomputed from the repaired content when a sidecar path is set.
+// sidecar is advanced only when the original block matched its recorded hash.
+// An already edited block retains its original record; no record is seeded by
+// repair. Project callers leave SidecarPath empty (the record is user-scope).
 //
 // The hook dir is validated only when it is about to be substituted. It is
-// the input to one repair, not both: validating it up front made a
+// the input to the placeholder repair only: validating it up front made a
 // statusLine-only repair refuse with "EDIKT_HOOK_DIR is empty", so the remedy
 // doctor names failed on exactly the file it was named for (#11, item 7).
 // Counting first and validating second keeps the refusal for the case that
@@ -64,8 +70,26 @@ func Repair(opts Options) (RepairReport, error) {
 			rep.AddedType = true
 		}
 	}
+	rep.Permissions = repairPermissions(parsed)
 	if rep.Empty() {
 		return rep, nil
+	}
+	state, err := readManagedSidecar(opts.SidecarPath)
+	if err != nil {
+		return RepairReport{}, err
+	}
+	dest, err := resolvedSettingsPath(opts.SettingsPath)
+	if err != nil {
+		return RepairReport{}, err
+	}
+	keys := state.matchingKeys(dest)
+	var original map[string]interface{}
+	if err := json.Unmarshal(raw, &original); err != nil {
+		return RepairReport{}, &ValidationError{Msg: fmt.Sprintf("%s is not valid JSON: %v", opts.SettingsPath, err)}
+	}
+	advanceRecord, err := state.matches(keys, original)
+	if err != nil {
+		return RepairReport{}, err
 	}
 	encoded, err := json.MarshalIndent(parsed, "", "  ")
 	if err != nil {
@@ -75,15 +99,11 @@ func Repair(opts Options) (RepairReport, error) {
 	// Write to the link's TARGET. A user-scope settings.json is commonly a
 	// symlink into a dotfiles checkout, and the atomic rename below would
 	// otherwise replace the link with a regular file.
-	dest := opts.SettingsPath
-	if resolved, rerr := filepath.EvalSymlinks(dest); rerr == nil {
-		dest = resolved
-	}
 	if err := atomicWrite(dest, encoded, 0o644); err != nil {
 		return RepairReport{}, fmt.Errorf("writing %s: %w", opts.SettingsPath, err)
 	}
-	if opts.SidecarPath != "" {
-		if err := writeManagedSidecar(opts.SettingsPath, opts.SidecarPath, parsed); err != nil {
+	if advanceRecord {
+		if err := state.write(opts.SidecarPath, dest, keys, parsed); err != nil {
 			return RepairReport{}, &FatalSidecarError{Err: err}
 		}
 	}

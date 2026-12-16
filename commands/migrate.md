@@ -23,7 +23,7 @@ stops:
 
 Migration is state-based and per artifact: an artifact needs migrating when its `.md` still carries an in-body `[edikt:directives:start]: # … [edikt:directives:end]: #` block, or when the sidecar beside it is still `schema_version: 1`. Nothing else — not the project's pinned version, not the launcher's history — decides it. Every steady-state command (compile, doctor, init, upgrade, the extractor) is migration-blind: it refuses or hands off to this command, and this command carries the whole lift → verify → recompile procedure, the recovery path, the dry-run gate and the exit-code contract.
 
-`/edikt:upgrade` runs the scanner and, when it returns files, prints one screen and points here. Nothing in upgrade applies a migration.
+`/edikt:upgrade` runs the scanner and, when it returns files, prints one screen and points here. Nothing in upgrade applies the lift. The schema 3 migration (`edikt migrate to-v3`, stable rule identities) is a separate verb that this command does not run: `/edikt:upgrade` previews and applies it once the scanner's plan lists nothing to lift or to convert.
 
 ## Arguments
 
@@ -281,4 +281,4 @@ Status is `INCOMPLETE` while any worklist line is unchecked (exit 3), `COMPLETE`
 
 End with `✅ Migration complete — {n} artifact(s) lifted, Phase B compiled, grade {g}/10` or the one-line reason for exit 1, 2 or 3.
 
-Next: run `/edikt:gov:compile` if Phase B did not complete here, then `/edikt:doctor` — it reports any artifact still carrying a legacy block and any manual-review item left unchecked.
+Next: run `/edikt:gov:compile` if Phase B did not complete here, then `/edikt:doctor` — it reports any artifact still carrying a legacy block and any manual-review item left unchecked. Then re-run `/edikt:upgrade`: with nothing left to lift or to convert, it previews and applies `edikt migrate to-v3`.

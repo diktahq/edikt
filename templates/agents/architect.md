@@ -9,7 +9,15 @@ tools:
 disallowedTools:
   - Write
   - Edit
-maxTurns: 10
+# maxTurns derivation: the prompt says to read all ADRs and invariants before responding.
+# Parallel Read calls in one turn, up to about 12 files per turn:
+#   2 Glob turns (docs/architecture/decisions, docs/architecture/invariants)
+# + 2 turns to read the invariants (about 21 files)
+# + 8 turns to read the ADRs (about 88 .md files; the .edikt.yaml sidecars are not read)
+# + 1 turn to read the code or plan under review
+# + 1 turn to write the answer = 14.
+# Plus 16 turns of headroom for long files read in chunks = 30.
+maxTurns: 30
 effort: high
 initialPrompt: "Read all ADRs and invariants in this project. Understand the architecture before responding."
 ---
@@ -54,6 +62,10 @@ Before starting any task, state what lens you're applying and what you'll focus 
 - Threat models: who can do what, what's the blast radius if X fails
 - Migration strategies: how to move from the current state to the target state safely
 - Trade-off analyses: option A vs option B with explicit gains and costs
+
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
 
 ---
 

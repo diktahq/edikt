@@ -13,14 +13,14 @@ allowed-tools:
 stops:
   - id: managed-block-no-provenance
     class: risk
-    default: skip
+    default: keep
     on_silence: safe-side
-    prompt: "The managed block in CLAUDE.md has no recorded provenance — apply the current template, keep it as-is, or skip?"
+    prompt: "The managed block in CLAUDE.md has no recorded provenance — replace or keep?"
   - id: managed-block-template-moved
     class: risk
-    default: skip
+    default: keep
     on_silence: safe-side
-    prompt: "The managed block's template moved and its content diverged — apply, keep, merge, or skip?"
+    prompt: "The managed block's template moved and its content diverged — replace or keep?"
   - id: agent-template-conflict
     class: risk
     default: skip
@@ -84,11 +84,11 @@ If you forget, the user's stop-hook stays muted across future sessions. Use a fi
 
 ### 0z. Check for Updates
 
-If `--offline` is in `$ARGUMENTS`, skip this step entirely and proceed to Step 1.
+If `--offline` is in `$ARGUMENTS`, skip the remote version check (0b through 0f) and proceed to Step 1. Still resolve the launcher (0y) and run the binary check (0y-ter): it needs no network, and Step 1 onward must not run on a binary older than the commands.
 
 #### 0y. Resolve the launcher binary
 
-Every step below that invokes the launcher (`edikt version`, `edikt upgrade --yes`) MUST resolve it through this order, most-specific first, and MUST use the resolved path — not a bare `edikt` call — from this point on:
+Every step below that invokes the launcher (`edikt version`, `edikt upgrade --yes`) MUST resolve it through this order, most-specific first, and MUST use the resolved path — not a bare `edikt` call — from this point on. Claude runs each fenced block as its own shell call, and shell variables do not survive between calls, so every later block that calls the launcher repeats this resolution at its top (the guarded form below keeps a value already set):
 
 ```bash
 EDIKT_BIN=""
@@ -114,6 +114,39 @@ fi
 ```
 
 If `EDIKT_BIN` is empty, treat it the same as "launcher missing" in 0c/0d below — do not fall through to a bare `edikt` call, which silently resolves to whatever a stale global install or dev build happens to be on PATH and can report a version, or a feature set, that does not match this project's actual install.
+
+#### 0y-ter. Binary not older than the payload
+
+`edikt upgrade --yes` fetches and activates a new payload and never replaces the binary, and `edikt version` prints the payload's version. A binary older than the payload therefore reports the payload's version while lacking its flags and behaviour, and nothing says so. Ask the binary. This runs once now, before anything is fetched or touched, and again in 0e right after a self-upgrade activates a new payload. Read only the exit code; do not parse the output:
+
+```bash
+# Each fenced block runs in its own shell: resolve the launcher here (the 0y order), do not rely on 0y's variable.
+if [ -z "${EDIKT_BIN:-}" ]; then
+  if [ -x ".edikt/bin/edikt" ]; then EDIKT_BIN=".edikt/bin/edikt"
+  elif command -v edikt >/dev/null 2>&1; then EDIKT_BIN="edikt"
+  else EDIKT_BIN=""; fi
+fi
+if [ -z "$EDIKT_BIN" ]; then
+  echo "BIN_CHECK=none"
+else
+  EDIKT_INVOKER=/edikt:upgrade "$EDIKT_BIN" version --check; BIN_RC=$?
+  if [ "$BIN_RC" -eq 0 ]; then echo "BIN_CHECK=ok"; else echo "BIN_CHECK=stop:${BIN_RC}"; fi
+fi
+```
+
+`BIN_CHECK=ok`: the binary is not older than the active payload. Continue. `BIN_CHECK=none` is the "launcher missing" case handled in 0c/0d, not this one: continue to 0c. `BIN_CHECK=stop:{rc}` means the binary is older than the payload, or too old to know `--check` (an unknown flag exits non-zero, which is the same answer). On `BIN_CHECK=stop`, STOP here. Do not fetch, and do not touch agents, hooks, settings or rules; remove `.edikt/state/upgrade-in-progress` first. Show the binary's own stderr line as-is if it printed one, then tell the user:
+
+```
+The resolved edikt binary is older than the commands that were just installed
+(or too old to say). Upgrade the binary first, then run /edikt:upgrade again.
+
+  Homebrew install:  brew upgrade edikt
+  Project install:   curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash -s -- --project --ref v1.0.0
+  Global installer:  curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash -s -- --ref v1.0.0
+
+Check which edikt comes first on PATH (`command -v edikt`). ~/.edikt/bin/edikt,
+linked from ~/.local/bin, shadows Homebrew's, so a brew upgrade can leave the old binary running.
+```
 
 #### 0y-bis. Resolve the template root
 
@@ -147,13 +180,35 @@ fi
 #### 0a. Read the installed version
 
 ```bash
-# The resolved launcher's VERSION output, falling back to the active payload's VERSION file
-INSTALLED_VERSION=$(
-  "${EDIKT_BIN:-edikt}" version 2>/dev/null \
-  || cat "$HOME/.edikt/current/VERSION" 2>/dev/null \
-  | tr -d '[:space:]'
-)
+# The resolved launcher's VERSION output, falling back to the active payload's VERSION file.
+# `a || b | c` parses as `a || (b | c)`, so the launcher's output was never stripped, and an
+# empty result looked like a version. Strip each source, then test the variable.
+# Only a value shaped like a version counts: `edikt version` can print the sentinel
+# `no version installed`, which `tr` squeezes into `noversioninstalled`. Anything else falls
+# through to the VERSION file, then to unknown.
+_ver_re='^v?[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?$'
+# Each fenced block runs in its own shell: resolve the launcher here (the 0y order), do not rely on 0y's variable.
+if [ -z "${EDIKT_BIN:-}" ]; then
+  if [ -x ".edikt/bin/edikt" ]; then EDIKT_BIN=".edikt/bin/edikt"
+  elif command -v edikt >/dev/null 2>&1; then EDIKT_BIN="edikt"
+  else EDIKT_BIN=""; fi
+fi
+INSTALLED_VERSION=""
+[ -n "$EDIKT_BIN" ] && INSTALLED_VERSION=$("$EDIKT_BIN" version 2>/dev/null | tr -d '[:space:]')
+printf '%s' "$INSTALLED_VERSION" | grep -qE "$_ver_re" || INSTALLED_VERSION=""
+if [ -z "$INSTALLED_VERSION" ]; then
+  for _v in ".edikt/current/VERSION" "${EDIKT_ROOT:-${EDIKT_HOME:-$HOME/.edikt}}/current/VERSION"; do
+    [ -r "$_v" ] || continue
+    INSTALLED_VERSION=$(tr -d '[:space:]' < "$_v")
+    printf '%s' "$INSTALLED_VERSION" | grep -qE "$_ver_re" && break
+    INSTALLED_VERSION=""
+  done
+fi
+[ -z "$INSTALLED_VERSION" ] && INSTALLED_VERSION="unknown"
+printf 'INSTALLED_VERSION=%s\n' "$INSTALLED_VERSION"
 ```
+
+`unknown` is not a release, so the channel guard in 0d treats it like a channel and skips the self-upgrade.
 
 Strip any leading `v` from INSTALLED_VERSION for comparisons.
 
@@ -168,8 +223,12 @@ never from a branch ref.
 # Primary: GitHub releases API (used by launcher)
 LATEST_TAG=$(curl -fsSL --max-time 15 \
   "https://api.github.com/repos/diktahq/edikt/releases/latest" 2>/dev/null \
-  | grep '"tag_name"' | head -1 | awk -F'"' '{print $4}')
-LATEST_VERSION=$(echo "$LATEST_TAG" | sed 's/^v//')
+  | grep '"tag_name"' | head -1 | awk -F'"' '{print $(4)}')
+LATEST_VERSION=$(printf '%s\n' "$LATEST_TAG" | sed 's/^v//')
+if ! printf '%s' "$LATEST_VERSION" | grep -qE '^[0-9]+\.[0-9]+\.[0-9]+$'; then
+  LATEST_VERSION=""
+fi
+printf 'LATEST_VERSION=%s\n' "$LATEST_VERSION"
 ```
 
 **Fetch failed** (no network, timeout, empty response):
@@ -184,16 +243,25 @@ Proceed to Step 1 normally.
 Check whether the resolved launcher (0y) responds:
 
 ```bash
+# Each fenced block runs in its own shell: resolve the launcher here (the 0y order), do not rely on 0y's variable.
+if [ -z "${EDIKT_BIN:-}" ]; then
+  if [ -x ".edikt/bin/edikt" ]; then EDIKT_BIN=".edikt/bin/edikt"
+  elif command -v edikt >/dev/null 2>&1; then EDIKT_BIN="edikt"
+  else EDIKT_BIN=""; fi
+fi
 LAUNCHER_OK=0
 [ -n "$EDIKT_BIN" ] && "$EDIKT_BIN" version >/dev/null 2>&1 && LAUNCHER_OK=1
+printf 'LAUNCHER_OK=%s\n' "$LAUNCHER_OK"
 ```
 
 #### 0d. Self-upgrade decision — channel guard first, then major-version detection
 
+The block below reads `INSTALLED_VERSION` (0a), `LATEST_VERSION` (0b) and `LAUNCHER_OK` (0c). Each was printed as a `NAME=value` line by its own block; shell variables do not carry between blocks, so set those three values at the top of this block from the printed lines. Report the resulting `SELF_UPGRADE` value in the same shell call.
+
 An installed version is either a release (`X.Y.Z`, optional leading `v`) or a
 channel name such as `dev` (a dev-linked checkout, D36). Only a release is
 comparable to the latest release. Before this guard existed, `dev` went through
-`awk -F. '{print $1+0}'`, became major 0, and every 0.x release then took the
+`awk -F. '{print $(1)+0}'`, became major 0, and every 0.x release then took the
 self-upgrade branch below — `edikt upgrade --yes` would have replaced the
 operator's dev install with a release build (D41 (a); bok escaped it only by
 running `--offline`).
@@ -203,15 +271,15 @@ running `--offline`).
 # Inputs: INSTALLED_VERSION, LATEST_VERSION, LAUNCHER_OK. Output: SELF_UPGRADE.
 SELF_UPGRADE=none   # none | skip | major | minor
 if ! printf '%s' "$INSTALLED_VERSION" | grep -qE '^v?[0-9]+\.[0-9]+\.[0-9]+$'; then
-  echo "installed version is a channel (${INSTALLED_VERSION}); self-upgrade skipped"
+  printf '%s\n' "installed version is a channel (${INSTALLED_VERSION}); self-upgrade skipped"
   SELF_UPGRADE=skip
 elif [ -z "$LATEST_VERSION" ]; then
   echo "self-upgrade check skipped: latest version unknown (the release fetch in 0b failed or was skipped)" >&2
   SELF_UPGRADE=none
 else
   INSTALLED_REL="${INSTALLED_VERSION#v}"; LATEST_REL="${LATEST_VERSION#v}"
-  INSTALLED_MAJOR=$(printf '%s' "$INSTALLED_REL" | awk -F. '{print $1+0}')
-  LATEST_MAJOR=$(printf '%s' "$LATEST_REL" | awk -F. '{print $1+0}')
+  INSTALLED_MAJOR=$(printf '%s' "$INSTALLED_REL" | awk -F. '{print $(1)+0}')
+  LATEST_MAJOR=$(printf '%s' "$LATEST_REL" | awk -F. '{print $(1)+0}')
   if [ "${LAUNCHER_OK:-0}" != 1 ] || [ "$LATEST_MAJOR" -gt "$INSTALLED_MAJOR" ]; then
     SELF_UPGRADE=major
   elif [ "$LATEST_MAJOR" -eq "$INSTALLED_MAJOR" ]; then
@@ -221,10 +289,10 @@ else
     # sides are plain release triples here; a pre-release never reaches this
     # branch (PC-05: it took the channel arm instead — ordering a pre-release
     # against a release is not reimplemented here in tier-1 shell).
-    INSTALLED_MINOR=$(printf '%s' "$INSTALLED_REL" | awk -F. '{print $2+0}')
-    INSTALLED_PATCH=$(printf '%s' "$INSTALLED_REL" | awk -F. '{print $3+0}')
-    LATEST_MINOR=$(printf '%s' "$LATEST_REL" | awk -F. '{print $2+0}')
-    LATEST_PATCH=$(printf '%s' "$LATEST_REL" | awk -F. '{print $3+0}')
+    INSTALLED_MINOR=$(printf '%s' "$INSTALLED_REL" | awk -F. '{print $(2)+0}')
+    INSTALLED_PATCH=$(printf '%s' "$INSTALLED_REL" | awk -F. '{print $(3)+0}')
+    LATEST_MINOR=$(printf '%s' "$LATEST_REL" | awk -F. '{print $(2)+0}')
+    LATEST_PATCH=$(printf '%s' "$LATEST_REL" | awk -F. '{print $(3)+0}')
     if [ "$LATEST_MINOR" -gt "$INSTALLED_MINOR" ] || { [ "$LATEST_MINOR" -eq "$INSTALLED_MINOR" ] && [ "$LATEST_PATCH" -gt "$INSTALLED_PATCH" ]; }; then
       SELF_UPGRADE=minor
     fi
@@ -239,28 +307,36 @@ self-upgrade is skipped, and the line above says so.
 
 **`SELF_UPGRADE=major`** (launcher missing, or `$LATEST_MAJOR > $INSTALLED_MAJOR`):
 
-This is a major upgrade. The launcher cannot self-upgrade across major versions — the installer must re-bootstrap the binary.
+The installer must replace the binary on a major upgrade. Print the installer command for the scope resolved in 0y. Substitute only the numeric release triple validated in 0b for `{LATEST_VERSION}` in both the URL and the payload pin. Include `--project` before `--ref` if `.edikt/bin/edikt` or `.edikt/current/templates` exists.
 
 ```
 This is a major upgrade (v{INSTALLED_VERSION} → v{LATEST_VERSION}).
 Run the installer to complete the upgrade:
 
-  curl -fsSL https://github.com/diktahq/edikt/releases/download/v0.9.1/install.sh | bash
+  curl -fsSL https://github.com/diktahq/edikt/releases/download/v{LATEST_VERSION}/install.sh | bash -s -- --ref v{LATEST_VERSION}
 
-Then re-run /edikt:upgrade to apply project changes.
+Restart Claude Code and re-run /edikt:upgrade to apply project changes.
 ```
 
-Stop here — do not proceed to Step 1. Do not mutate any files.
+Remove the Step 0 marker and stop before Step 1. Leave project files untouched.
 
 #### 0e. Minor-version bump: delegate to launcher
 
 **`SELF_UPGRADE=minor`** (same major, `$LATEST_VERSION` differs from `$INSTALLED_VERSION`):
 
 ```bash
+# Each fenced block runs in its own shell: resolve the launcher here (the 0y order), do not rely on 0y's variable.
+if [ -z "${EDIKT_BIN:-}" ]; then
+  if [ -x ".edikt/bin/edikt" ]; then EDIKT_BIN=".edikt/bin/edikt"
+  elif command -v edikt >/dev/null 2>&1; then EDIKT_BIN="edikt"
+  else EDIKT_BIN=""; fi
+fi
 EDIKT_INVOKER=/edikt:upgrade "$EDIKT_BIN" upgrade --yes
 ```
 
 If the launcher upgrade fails (non-zero exit), report the error and stop. Do not proceed to Step 1 until the launcher upgrade succeeds.
+
+Then run `version --check` again, as the 0y-ter block does (the same block, resolving the launcher itself): the self-upgrade just activated a new payload, which can be newer than the binary that activated it. Non-zero: stop with the same message and remedy as 0y-ter, before Step 1.
 
 **`SELF_UPGRADE=none`:** the launcher is current; proceed to Step 1.
 
@@ -285,19 +361,33 @@ Read `.edikt/config.yaml`. If not found:
 No edikt config found. Run /edikt:init to set up this project.
 ```
 
+An existing project is not opted in to Codex hooks by upgrade: preserve
+`codex.hooks.enabled` when present and leave it absent otherwise (default false).
+To opt in explicitly, use `/edikt:config set codex.hooks.enabled true`; Codex
+will show a folder-trust prompt and a hook-trust prompt. Never grant trust or
+write the Codex home on the user's behalf.
+
+When the config has no `review:` block, follow
+`commands/_shared-review-interview.md` once, including an otherwise already-current
+install. Show named detection signals and ask both mode questions. Default to
+pre-selecting `standard` for human mode even without signals, and `off` for loop
+mode unless a named loop signal recommends `standard`. Detection only
+pre-selects; write the two answers only after owner confirmation. When unanswered,
+write nothing and print the shared fallback line. Never call set-mode on the
+owner's behalf. Existing review blocks are preserved without a repeated interview.
+
 Check that `$EDIKT_TEMPLATES` (resolved in §0y-bis) is non-empty and the directory it points to exists. If not:
 ```
 edikt templates not found. Re-install edikt:
-  curl -fsSL https://github.com/diktahq/edikt/releases/download/v0.9.1/install.sh | bash
+  curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash
 ```
 
-Use the Bash tool to read both versions — do NOT infer or guess them:
+Repeat the version read in 0a now, including on an offline run. If it reports `unknown`, remove the marker and stop before updating the project pin. Use the resulting version without a leading `v` as INSTALLED_VERSION. Read the project pin separately:
 ```bash
-"${EDIKT_BIN:-edikt}" version 2>/dev/null | tr -d '[:space:]'
-grep '^edikt_version:' .edikt/config.yaml | awk '{print $2}' | tr -d '"'
+grep '^edikt_version:' .edikt/config.yaml | awk '{print $(2)}' | tr -d '"'
 ```
 
-Use the actual output of these commands as INSTALLED_VERSION and PROJECT_VERSION.
+Use this output as PROJECT_VERSION.
 
 Show at the top of the output:
 ```
@@ -305,22 +395,35 @@ Installed edikt: {INSTALLED_VERSION}
 Project edikt:   {PROJECT_VERSION}
 ```
 
-If INSTALLED_VERSION == PROJECT_VERSION AND there are no changes detected in step 2, show:
+**There is no early stop.** Matching versions and a quiet Step 2 do not cover
+Step 5 or Step 6. Continue through the summary and maintenance preview, even
+on an already-pinned project. Ask for confirmation only when there is work
+to apply; otherwise proceed to the final reports without writing the pin. Only the final
+result at the end of Step 6 may show this message, when every pass was evaluated
+and there were no changes, outstanding work, warnings or unmeasured controls:
 ```
 ✅ Already up to date (edikt {INSTALLED_VERSION}) — nothing to upgrade.
 ```
 
 <!-- contract-report:upgrade-step1-stop:start -->
-Before this stop, run both Step 2c contract calls: they need no other Step 2 result, and the stop must not come first. Then print the two labelled `Extraction contract (` lines, verbatim, beneath the message above, followed by the fixed line Step 3 prints when either call's exit was not 0, and then stop. "Nothing to upgrade" is about files; it is never a statement about the extraction contract, so the report is not skipped here.
+Continue to Step 2 and run both Step 2c contract calls on every run. At the final result, when the message above prints, print the two saved labelled `Extraction contract (` lines, verbatim, beneath it, followed by the fixed line Step 3 prints when either call's exit was not 0. "Nothing to upgrade" is about files; it is never a statement about the extraction contract, so the report is not skipped on an already-current run.
 <!-- contract-report:upgrade-step1-stop:end -->
 
 If INSTALLED_VERSION != PROJECT_VERSION, always proceed with the upgrade — the version difference alone is reason enough.
 
-### 1.5. Sidecar Migration Check — detect and hand off
+Track this run's results across tool calls: initialize `UPGRADE_CHANGED=0`,
+`UPGRADE_NOTES=0`, and `UPGRADE_FAILED=0`. Set `UPGRADE_CHANGED=1` whenever a
+pass writes or removes something (including Step 1.5 and Step 2's inline writes).
+Set `UPGRADE_NOTES=1` for an advisory, a hand-off, skipped work or an unmeasured
+control. Set `UPGRADE_FAILED=1` for failed work, and carry its named remedy into
+the final summary. Restore these values when starting a fresh shell; a subshell
+losing a variable is never evidence of a no-op.
+
+### 1.5. Sidecar Migration Check — lift hand-off, then v3
 
 An artifact needs migrating when its `.md` still carries an in-body `[edikt:directives:start]: # … [edikt:directives:end]: #` block, or when the sidecar beside it is still `schema_version: 1`. That is a fact about the file, never about a version pair, so this check runs on every `/edikt:upgrade`, whatever the source version. It runs BEFORE Step 2 so the rest of the upgrade operates on a current-shaped project.
 
-This command does not migrate. It runs the scanner and, when the plan lists anything, prints one screen and hands off to `/edikt:migrate`, which carries the whole lift → verify → recompile procedure, the recovery path, the dry-run gate and the exit-code contract. A clean upgrade never opens that command.
+Run the lift scanner first. When its plan lists anything, hand off to `/edikt:migrate` and skip directly to Step 2 without migrating. Otherwise preview and perform the v3 migration below, even on an already-v3 corpus: the command cannot infer the schema from output.
 
 #### 1.5a. The scanner — and its exit code is the control
 
@@ -328,16 +431,23 @@ This command does not migrate. It runs the scanner and, when the plan lists anyt
 
 ```bash
 # edikt-test-block: schema-currency-check
-# Input: EDIKT_BIN. Output: SCHEMA_CHECKED (1 = the dry-run ran; 0 = it did not, RED).
+# Input: none carried (the launcher is resolved in the block). Output: SCHEMA_CHECKED (1 = the dry-run ran; 0 = it did not, RED).
+# Each fenced block runs in its own shell: resolve the launcher here (the 0y order), do not rely on 0y's variable.
+if [ -z "${EDIKT_BIN:-}" ]; then
+  if [ -x ".edikt/bin/edikt" ]; then EDIKT_BIN=".edikt/bin/edikt"
+  elif command -v edikt >/dev/null 2>&1; then EDIKT_BIN="edikt"
+  else EDIKT_BIN=""; fi
+fi
 SCHEMA_CHECKED=0
-SCHEMA_PLAN="$(mktemp)"
-EDIKT_INVOKER=/edikt:upgrade "$EDIKT_BIN" migrate lift --dry-run > "$SCHEMA_PLAN" 2>&1
-SCHEMA_RC=$?
-cat "$SCHEMA_PLAN"
+if EDIKT_INVOKER=/edikt:upgrade "$EDIKT_BIN" migrate lift --dry-run; then
+  SCHEMA_RC=0
+else
+  SCHEMA_RC=$?
+fi
 if [ "$SCHEMA_RC" -eq 0 ]; then
   SCHEMA_CHECKED=1
 else
-  echo "🔴 schema currency was not checked: '$EDIKT_BIN migrate lift --dry-run' exited $SCHEMA_RC — rebuild or upgrade the binary (a binary without 'migrate lift' predates the sidecar lifter)"
+  printf '%s\n' "🔴 schema currency was not checked: '$EDIKT_BIN migrate lift --dry-run' exited $SCHEMA_RC — rebuild or upgrade the binary (a binary without 'migrate lift' predates the sidecar lifter)"
 fi
 ```
 
@@ -352,8 +462,72 @@ Read the outcome from `SCHEMA_CHECKED`, never from the plan's wording:
 
      Until then, /edikt:gov:compile refuses per artifact on the blocks it finds, and doctor reports them.
   ```
-  If the plan lists nothing, say so in the summary (`sidecar migration: nothing to migrate — the dry-run ran`) and continue.
+  If the plan lists nothing, continue to 1.5b unconditionally. Read the printed plan as text; do not grep it or derive a schema version from it.
 - **`SCHEMA_CHECKED=0`** — the check did not run. This is RED: report it as printed, carry it into the Step 6 summary as an unmeasured control, and do not print "Schema is current" or "nothing to migrate" — nothing was measured. Continue with the rest of the upgrade; the remedy is the binary, not this project.
+
+#### 1.5b. Preview v3, migrate, and resolve the report
+
+Only enter here after the lift dry-run ran and its printed plan lists nothing to
+lift. Do not branch on schema version or parse report text for shell control.
+Run the following as one Bash call, with `EDIKT_BIN` resolved as in §0y; it needs
+no shell state from the lift scanner. The preview prints its report verbatim.
+First prove that the binary has this verb: the stray positional argument below
+must exit 2 (the verb's `NoArgs` contract). A binary without `to-v3` exits 1;
+that is not a migration report. The probe does not read or change the corpus.
+Only after that capability check does preview exit 0 or 1 mean it ran,
+including informational `excluded <id> <path>` lines; any other exit is red
+and stops the upgrade before migration. Before applying,
+show the user the proposed scope: ids, counters, and manual-directive objects;
+existing text and approvals survive. A v3 corpus is a no-op.
+
+```bash
+# edikt-test-block: v3-migration-check
+if [ -z "${EDIKT_BIN:-}" ]; then
+  if [ -x ".edikt/bin/edikt" ]; then EDIKT_BIN=".edikt/bin/edikt"
+  elif command -v edikt >/dev/null 2>&1; then EDIKT_BIN="edikt"
+  else EDIKT_BIN=""; fi
+fi
+# Input: EDIKT_BIN. Probe, preview and apply stay in this single shell call.
+V3_CHECKED=0
+if EDIKT_INVOKER=/edikt:upgrade "$EDIKT_BIN" migrate to-v3 edikt-upgrade-capability-probe >/dev/null 2>&1; then
+  V3_PROBE_RC=0
+else
+  V3_PROBE_RC=$?
+fi
+if [ "$V3_PROBE_RC" -ne 2 ]; then
+  printf '%s\n' "🔴 v3 migration was not checked: capability probe exited $V3_PROBE_RC — rebuild or upgrade the binary, then re-run /edikt:upgrade"
+  exit 1
+fi
+if EDIKT_INVOKER=/edikt:upgrade "$EDIKT_BIN" migrate to-v3 --dry-run; then
+  V3_RC=0
+else
+  V3_RC=$?
+fi
+case "$V3_RC" in
+  0|1) : ;;
+  *) printf '%s\n' "🔴 v3 migration was not checked: dry-run exited $V3_RC — stop this upgrade"; exit "$V3_RC" ;;
+esac
+printf '%s\n' 'Migration scope: ids, counters, and manual-directive objects; existing text and approvals survive.'
+if EDIKT_INVOKER=/edikt:upgrade "$EDIKT_BIN" migrate to-v3; then
+  V3_MIGRATE_RC=0
+else
+  V3_MIGRATE_RC=$?
+fi
+case "$V3_MIGRATE_RC" in
+  0|1) V3_CHECKED=1 ;;
+  *) printf '%s\n' "🔴 v3 migration failed: exit $V3_MIGRATE_RC — stop this upgrade"; exit "$V3_MIGRATE_RC" ;;
+esac
+```
+
+On a real-migration exit other than 0 or 1, stop. Otherwise keep the report
+for Step 6. Show each record path, rule id and case now, but queue all remediation
+until Step 6 records the confirmed version. Do not invoke `gov check-rules`,
+`gov compile`, `/edikt:gov:reextract`, or any per-artifact compile here: their
+`gov`, `phasea` and `util` calls are gated on an older pin. The migration verbs
+above are exempt; their success does not raise the project's pin.
+
+Keep the migration diff reviewable as its own commit; rollback is
+`git revert <migration-commit>`. No owner approval is implied by a report.
 
 ### 2. Detect What Needs Upgrading
 
@@ -365,7 +539,7 @@ Read `.claude/settings.json`. Read `$EDIKT_TEMPLATES/settings.json.tmpl`.
 
 For each hook type, check two things: (1) is the content correct, and (2) is it using the modern `.sh` script reference format?
 
-**Pre-flight: the two mechanical repairs — the project's file unprompted, the user's only on consent.** An unsubstituted `${EDIKT_HOOK_DIR}` in a hook command (the host's shell expands it to the empty string, so every hook fails with `No such file or directory`) and a `statusLine` object without `type` (Claude Code refuses to load the whole file) are repaired in place, without touching anything else, by the tier-2 verb — not by prose.
+**Pre-flight: the mechanical repairs — the project's file unprompted, the user's only on consent.** An unsubstituted `${EDIKT_HOOK_DIR}` in a hook command (the host's shell expands it to the empty string, so every hook fails with `No such file or directory`), a `statusLine` object without `type` (Claude Code refuses to load the whole file), and the rejected permission values `defaultMode: "askBeforeAllow"`, `WebFetch(http://**)` in `deny` and `WebFetch(https://**)` in `allow` are repaired in place by the tier-2 verb. The mode becomes `default` and only those exact WebFetch entries are removed; other values and entries stay intact.
 
 Two settings files can carry them, and the verb acts on exactly one per call: `--repair --project` on this project's `.claude/settings.json` (the file this section reads and `edikt doctor` checks), plain `--repair` on the user-scope file. Running plain `--repair` here — as this step once did — repaired, or refused on, a file other than the one the finding was about, and edited user-scope settings without asking.
 
@@ -374,14 +548,24 @@ First resolve the user-scope settings file. It is commonly a symlink into a dotf
 ```bash
 # edikt-test-block: user-settings-path
 CLAUDE_ROOT="${CLAUDE_HOME:-${CLAUDE_CONFIG_DIR:-${HOME}/.claude}}"
-USER_SETTINGS="$(readlink -f "$CLAUDE_ROOT/settings.json" 2>/dev/null || echo "$CLAUDE_ROOT/settings.json")"
+USER_SETTINGS="$(readlink -f "$CLAUDE_ROOT/settings.json" 2>/dev/null || printf '%s\n' "$CLAUDE_ROOT/settings.json")"
 ```
 
 Then define the hook dir and run the project repair. `HOOK_DIR` is the PORTABLE form: `.claude/settings.json` is committed, so it never carries one machine's home or checkout path — the host's shell expands the token at hook-fire time (`edikt install settings` accepts exactly these anchors besides an absolute path):
 
 ```bash
 # edikt-test-block: settings-preflight-repair
-# Input: EDIKT_BIN (§0y), USER_SETTINGS. Output: HOOK_DIR, USER_SCOPE_DEFECT (1 = the user-scope file has a defect the repair would fix).
+# Input: none carried (the launcher and the user-scope path are resolved in the block). Output: HOOK_DIR, USER_SCOPE_MEASURED, USER_SCOPE_DEFECT (1 = the user-scope file has a defect the repair would fix); all are printed at the end.
+# Each fenced block runs in its own shell: resolve the launcher here (the 0y order), do not rely on 0y's variable.
+if [ -z "${EDIKT_BIN:-}" ]; then
+  if [ -x ".edikt/bin/edikt" ]; then EDIKT_BIN=".edikt/bin/edikt"
+  elif command -v edikt >/dev/null 2>&1; then EDIKT_BIN="edikt"
+  else EDIKT_BIN=""; fi
+fi
+if [ -z "${USER_SETTINGS:-}" ]; then
+  CLAUDE_ROOT="${CLAUDE_HOME:-${CLAUDE_CONFIG_DIR:-${HOME}/.claude}}"
+  USER_SETTINGS="$(readlink -f "$CLAUDE_ROOT/settings.json" 2>/dev/null || echo "$CLAUDE_ROOT/settings.json")"
+fi
 if [ -d .edikt/hooks ]; then
   HOOK_DIR='"$CLAUDE_PROJECT_DIR"/.edikt/hooks'   # project-mode install: the hooks ship inside the project
 else
@@ -389,31 +573,68 @@ else
 fi
 # 1. This project's own settings file. Unprompted: a mechanical fix of a silent error in a file the project owns.
 if [ -f .claude/settings.json ]; then
-  EDIKT_HOOK_DIR="$HOOK_DIR" "$EDIKT_BIN" install settings --repair --project
+  if EDIKT_HOOK_DIR="$HOOK_DIR" "$EDIKT_BIN" install settings --repair --project; then
+    PROJECT_SETTINGS_REPAIR_FAILED=0
+  else
+    PROJECT_SETTINGS_REPAIR_RC=$?
+    PROJECT_SETTINGS_REPAIR_FAILED=1
+    UPGRADE_FAILED=1
+    echo "Project settings repair still owed (exit $PROJECT_SETTINGS_REPAIR_RC); preserve the diagnostic above."
+  fi
 fi
 # 2. The user-scope file: DETECT only. The verb is the detector, run on a copy, so "has a defect"
 #    means exactly "the repair would change it" — nothing here re-derives what a defect is.
 USER_SCOPE_DEFECT=0
+USER_SCOPE_MEASURED=0
 if [ -f "$USER_SETTINGS" ]; then
-  PROBE="$(mktemp -d)"
-  cp "$USER_SETTINGS" "$PROBE/settings.json"
-  CLAUDE_HOME="$PROBE" EDIKT_HOME="$PROBE" EDIKT_HOOK_DIR='$HOME/.edikt/hooks' "$EDIKT_BIN" install settings --repair >/dev/null 2>&1
-  cmp -s "$USER_SETTINGS" "$PROBE/settings.json" || USER_SCOPE_DEFECT=1
-  rm -rf "$PROBE"
+  PROBE_ERROR=""
+  if PROBE="$(mktemp -d 2>&1)"; then
+    if PROBE_ERROR="$(cp "$USER_SETTINGS" "$PROBE/settings.json" 2>&1)"; then
+      if PROBE_ERROR="$(CLAUDE_HOME="$PROBE" EDIKT_HOME="$PROBE" EDIKT_HOOK_DIR='$HOME/.edikt/hooks' "$EDIKT_BIN" install settings --repair 2>&1)"; then
+        if PROBE_ERROR="$(cmp "$USER_SETTINGS" "$PROBE/settings.json" 2>&1)"; then
+          USER_SCOPE_MEASURED=1
+        else
+          PROBE_RC=$?
+          if [ "$PROBE_RC" -eq 1 ]; then
+            USER_SCOPE_MEASURED=1
+            USER_SCOPE_DEFECT=1
+          fi
+        fi
+      fi
+    fi
+    rm -rf "$PROBE"
+  else
+    PROBE_ERROR="mktemp failed: $PROBE"
+  fi
+  if [ "$USER_SCOPE_MEASURED" -eq 0 ]; then
+    UPGRADE_NOTES=1
+    printf 'user-scope settings UNMEASURED: %s\n' "$(printf '%s' "${PROBE_ERROR:-probe failed without diagnostic output}" | tr '\n' ' ')"
+  fi
 fi
+printf 'HOOK_DIR=%s\nUSER_SCOPE_MEASURED=%s\nUSER_SCOPE_DEFECT=%s\nUSER_SETTINGS=%s\n' "$HOOK_DIR" "$USER_SCOPE_MEASURED" "$USER_SCOPE_DEFECT" "$USER_SETTINGS"
 ```
 
-The project repair prints `repaired <path>: substituted N occurrence(s) of ${EDIKT_HOOK_DIR}` and/or `repaired <path>: added statusLine.type`, or `<path>: nothing to repair`. Do NOT prompt for it. Keep `HOOK_DIR` for §5: the hook merge runs with it in its environment.
+The project repair prints one `repaired <path>: ...` line per change: hook-dir substitution, added `statusLine.type`, changed `permissions.defaultMode` from `askBeforeAllow` to `default`, or removal of either rejected WebFetch entry. When none applies it prints `<path>: nothing to repair`. Do NOT prompt for it. Keep `HOOK_DIR` for §5: the hook merge runs with it in its environment.
 
-On `USER_SCOPE_DEFECT=1` the user-scope file is broken too, but it is the user's, outside this repository, and shared by every project on the machine — ASK before touching it; upgrade never edits user-scope settings silently:
+If `PROJECT_SETTINGS_REPAIR_FAILED=1`, read the diagnostic as shown; do not parse binary output for shell control. When the host refused the rename or write with a permission or sandbox error (not a validation error), print this one numbered route from the project root in the user's own terminal, substituting the exact `HOOK_DIR` used above:
+
+```bash
+printf "1. From your own terminal:\n   EDIKT_HOOK_DIR='%s' edikt install settings --repair --project\n   edikt doctor\n" "$HOOK_DIR"
+```
+
+Never retry the refused write by another route; never edit the file with a script or an editor tool. Skip §5's project settings writes, including the hooks merge, when this repair failed. On a validation error, show that diagnosis instead of the terminal route. Keep `UPGRADE_FAILED=1` and list the project settings repair as **still owed**, not done, in the summary; continue independent checks.
+
+If the probe could not run, carry its `user-scope settings UNMEASURED:` line and `UPGRADE_NOTES=1` into the summary. Do not ask the repair question: no defect was measured. An absent user file has no subject and stays silent.
+
+On `USER_SCOPE_MEASURED=1` and `USER_SCOPE_DEFECT=1` the user-scope file is broken too, but it is the user's, outside this repository, and shared by every project on the machine — ASK before touching it; upgrade never edits user-scope settings silently:
 
 <!-- stop: repair-user-scope-settings -->
 ```
-Your user-scope settings file {USER_SETTINGS} carries an unsubstituted ${EDIKT_HOOK_DIR} or a statusLine without type — Claude Code fails the affected hooks, or refuses to load the file.
-Repair it in place (only those two defects; nothing else in the file changes)? [y/N]:
+Your user-scope settings file {USER_SETTINGS} carries an unsubstituted ${EDIKT_HOOK_DIR}, a statusLine without type, or rejected permission values (defaultMode: "askBeforeAllow", WebFetch(http://**) in deny, WebFetch(https://**) in allow) — Claude Code fails the affected hooks, refuses to load the file, or skips the rejected values.
+Repair it in place (substitute the hook dir, add statusLine.type, change askBeforeAllow to default, and remove only those exact WebFetch entries as applicable)? [y/N]:
 ```
 
-On `y`, run `EDIKT_HOOK_DIR='$HOME/.edikt/hooks' "$EDIKT_BIN" install settings --repair` and report its line. On anything else — including no human to answer, which takes the safe side — print `user-scope settings left as-is — edikt doctor reports the defect` and continue; never repair the user's file silently. `edikt doctor` detects the same two defects in either file and names the verb for the file it flagged (`--repair --project` or `--repair`); doctor itself stays read-only.
+On `y`, run `EDIKT_HOOK_DIR='$HOME/.edikt/hooks' "$EDIKT_BIN" install settings --repair` (repeat the 0y resolution in the same call) and report its line. On anything else — including no human to answer, which takes the safe side — print `user-scope settings left as-is — edikt doctor reports the defect` and continue; never repair the user's file silently. `edikt doctor` detects the hook-placeholder and missing-statusLine-type defects in either file and names the verb for the file it flagged (`--repair --project` or `--repair`); doctor itself stays read-only.
 
 **Content checks — per hook TYPE, whether it exists at all:**
 - `SessionStart`: command should reference `session-start.sh` in edikt's hook dir — `$HOME/.edikt/hooks/`, `"$CLAUDE_PROJECT_DIR"/.edikt/hooks/`, the unquoted or `"$HOME"`-quoted token, or the expanded absolute path all count as the same dir — if not → outdated
@@ -450,21 +671,96 @@ at the path this step assumed:
 
 ```bash
 # edikt-test-block: managed-block-resolution
-# Input: none (reads the working tree). Output: CLAUDE_MD_PATH, SENTINEL.
-CLAUDE_MD_PATH=""
-SENTINEL="none"
-for cand in "CLAUDE.md" ".claude/CLAUDE.md"; do
-  if [ -f "$cand" ]; then
-    if grep -qF '[edikt:start]' "$cand" 2>/dev/null; then
-      CLAUDE_MD_PATH="$cand"; SENTINEL="new"; break
-    elif grep -qF '<!-- edikt:start' "$cand" 2>/dev/null; then
-      CLAUDE_MD_PATH="$cand"; SENTINEL="old"; break
+# Input: none (reads the working tree). Output: CLAUDE_MD_PATH, SENTINEL,
+# UPGRADE_NOTES=1 on refusal. No file or provenance write occurs here.
+# Resolve parents physically and follow each final link without requiring realpath.
+# Link text (minus any project-root prefix) and resolved project-relative paths
+# use the allowlist ^[A-Za-z0-9._/-]+$; the quoted physical root may contain spaces or Unicode.
+claude_md_path_allowed() {
+  case "${1}" in ""|*[!A-Za-z0-9._/-]*) return 1 ;; esac
+}
+claude_md_resolve() {
+  CLAUDE_MD_PATH=""
+  CLAUDE_MD_ERROR=""
+  CLAUDE_MD_LINK=0
+  claude_md_root=$(pwd -P)
+  claude_md_target="${1}"
+  claude_md_hops=0
+  while :; do
+    claude_md_parent=$(cd -P -- "$(dirname "$claude_md_target")" 2>/dev/null && pwd -P) || {
+      CLAUDE_MD_ERROR="parent cannot be resolved (missing directory or symlink loop)"; return 1
+    }
+    claude_md_target="$claude_md_parent/${claude_md_target##*/}"
+    if [ ! -L "$claude_md_target" ]; then break; fi
+    CLAUDE_MD_LINK=1
+    claude_md_hops=$((claude_md_hops + 1))
+    if [ "$claude_md_hops" -gt 40 ]; then
+      CLAUDE_MD_ERROR="symlink loop or more than 40 links"; return 1
+    fi
+    claude_md_link=$(readlink -n "$claude_md_target" 2>/dev/null && printf '.') || {
+      CLAUDE_MD_ERROR="symlink cannot be read"; return 1
+    }
+    # macOS/GNU readlink -n and a marker preserve target newlines so the
+    # allowlist rejects them instead of editing a different file.
+    claude_md_link=${claude_md_link%?}
+    if ! claude_md_path_allowed "${claude_md_link#"$claude_md_root"/}"; then
+      CLAUDE_MD_ERROR="symlink target fails the path allowlist"; return 1
+    fi
+    case "$claude_md_link" in
+      /*) claude_md_target="$claude_md_link" ;;
+      *) claude_md_target="$claude_md_parent/$claude_md_link" ;;
+    esac
+  done
+  case "$claude_md_target" in
+    "$claude_md_root"/*) ;;
+    *) CLAUDE_MD_ERROR="resolved target is outside the project"; return 1 ;;
+  esac
+  if ! claude_md_path_allowed "${claude_md_target#"$claude_md_root"/}"; then
+    CLAUDE_MD_ERROR="resolved target fails the path allowlist"; return 1
+  fi
+  if [ ! -f "$claude_md_target" ]; then
+    if [ "${2}" != create ] || [ "$CLAUDE_MD_LINK" = 1 ] || [ -e "$claude_md_target" ]; then
+      CLAUDE_MD_ERROR="target is not a regular file (missing or dangling link)"; return 1
     fi
   fi
+  CLAUDE_MD_PATH="${claude_md_target#"$claude_md_root"/}"
+  if [ "$CLAUDE_MD_PATH" != "${1}" ]; then CLAUDE_MD_LINK=1; fi
+}
+CLAUDE_MD_PATH=""
+SENTINEL="none"
+CLAUDE_MD_SAVED_ERROR=""
+for cand in "CLAUDE.md" ".claude/CLAUDE.md"; do
+  if [ -e "$cand" ] || [ -L "$cand" ]; then
+    if ! claude_md_resolve "$cand" existing; then
+      CLAUDE_MD_SAVED_ERROR="$cand — $CLAUDE_MD_ERROR; fix the path inside the project and rerun /edikt:upgrade"
+      continue
+    fi
+    if grep -qF '[edikt:start]' "$CLAUDE_MD_PATH" 2>/dev/null; then
+      SENTINEL="new"; break
+    elif grep -qF '<!-- edikt:start' "$CLAUDE_MD_PATH" 2>/dev/null; then
+      SENTINEL="old"; break
+    fi
+    CLAUDE_MD_PATH=""
+  fi
 done
+if [ -z "$CLAUDE_MD_PATH" ] && [ -n "$CLAUDE_MD_SAVED_ERROR" ]; then
+  printf '%s\n' "$CLAUDE_MD_SAVED_ERROR"
+  SENTINEL="refused"; UPGRADE_NOTES=1
+fi
+if [ -n "$CLAUDE_MD_PATH" ] && [ "$CLAUDE_MD_LINK" = 1 ]; then
+  claude_md_note=""
+  if [ "$CLAUDE_MD_PATH" = AGENTS.md ]; then claude_md_note="; both blocks live in AGENTS.md"; fi
+  printf '%s\n' "$cand is a symlink to $CLAUDE_MD_PATH: editing $CLAUDE_MD_PATH$claude_md_note"
+fi
 ```
 
-From here on, every read and every `Edit` in this step targets
+Resolve before editing: the block above follows symlinks to a regular file
+inside the physical project root and validates the resolved path. A refusal
+(`SENTINEL=refused`) skips all remaining work in §2b, including provenance
+writes, and carries `UPGRADE_NOTES=1` into the summary. Both managed blocks
+may safely live in `AGENTS.md`; no prompt is needed.
+
+From here on, every Read, every `Edit` and every provenance record in this step uses
 `$CLAUDE_MD_PATH`, never the literal `CLAUDE.md` — the rest of this section
 says "CLAUDE.md" as the name of the artifact, not as a hardcoded path.
 
@@ -490,7 +786,8 @@ config-derived — recomputed from .edikt/config.yaml on every run, never carrie
   {{plans_path}}           = config.paths['plans']
   {{specs_path}}           = config.paths['specs']
 
-opaque — never regenerated; extracted from the installed block and carried forward verbatim:
+opaque — extracted from the installed block and carried forward verbatim when readable;
+         on an explicit replace only, unreadable values are regenerated as /edikt:init produces them:
   {{project_summary}}
   {{build_command}}
   {{test_command}}
@@ -502,9 +799,9 @@ A `{{var}}` slot appearing in the template but not in either list is a gap in th
 
 **`detemplate(installed_block, template)` → `{var: value}` or `FAIL`.** Split `template` on every `{{var}}` occurrence into alternating literal/placeholder segments. Require each literal segment to appear in `installed_block`, in order, verbatim (config-derived vars' surrounding text still counts as literal for this purpose — only the `{{...}}` slots themselves are gaps). If every literal segment matches in order, return the text captured in each gap as that var's current value. If any literal segment cannot be located in order, return `FAIL` — either the user hand-edited structural (non-var) content, or the template's own literal wording changed in a way this operation cannot attribute to a specific var. **This is a whole-document, all-or-nothing match — use it only for the safe-replace-vs-three-way DECISION (Step 5) and the bootstrap already-current check below, never for carrying values forward into a write.** Any single structural drift anywhere in the template — including an ordinary, benign one, like a new Intent → Command table row landing three sections away from `{{project_summary}}` — fails the whole match and should: that is exactly the signal Step 5 exists to catch.
 
-**`detemplate_lenient(installed_block, template)` → `{var: value}` (partial, never fails).** Used ONLY for best-effort carry-forward on an `a` (apply) resolution, in both Bootstrap Reconciliation and the Three-Way Diff Prompt — never for a decision. Extracts each var independently, anchored only by its own immediate surrounding literal text (not the whole document), so a structural change elsewhere cannot cost an unrelated var its carried-forward value. A var whose own immediate anchors aren't found is simply absent from the result; `render` leaves its raw `{{var}}` token in place rather than guessing. Found necessary, not merely nice-to-have: a strict `detemplate` fallback in the bootstrap "apply" case blanked every opaque value — including `project_summary` — over one added Intent → Command table row unrelated to any of them, on the very first bootstrap reconciliation for an otherwise-ordinary, mildly-behind project.
+**`detemplate_lenient(installed_block, template)` → `{var: value}` (partial, never fails).** Used for best-effort carry-forward on an `r` (replace) resolution in both prompts below, and for their display diffs — never for a decision. Extract each var independently using its own immediate surrounding literal text, preserving the captured value verbatim. Missing or ambiguous anchors make only that var unreadable. Try the stored template first when available, then the current template for values still unreadable. A structural change elsewhere must not blank an unrelated opaque value. Display diffs may leave raw tokens for unreadable values; a replacement must complete them using init's generation procedure below.
 
-**`render(template, opaque_values)` → text.** Substitute each config-derived var from the CURRENT `.edikt/config.yaml` — never from `opaque_values`, even if a value happens to be present there. Substitute each opaque var from `opaque_values[var]` if present (from either `detemplate` or `detemplate_lenient`, depending on caller), else leave the raw `{{var}}` token in place.
+**`render(template, opaque_values)` → text.** Substitute each config-derived var from the CURRENT `.edikt/config.yaml` — never from `opaque_values`, even if a value happens to be present there. Substitute each opaque var from `opaque_values[var]` if present (from either extractor, depending on caller). Only a display diff may leave a raw token; before a prompted replacement, generate each missing opaque value as `/edikt:init` fills that slot from project config and codebase evidence. Do not invoke init or reset other files. If generation cannot complete, keep the block and report the missing value; never write unresolved tokens.
 
 **The managed block's bytes (one definition; `/edikt:init` writes the same record and uses it too).** In this section `installed_block`, `new_block` and every "block" mean the bytes from the `[edikt:start]` line through the `[edikt:end]: #` line inclusive, with no trailing newline. `render` returns text in that form (a trailing newline of the template file is dropped), so `render(...) == installed_block` is a byte comparison of like with like. The record's `managed_hash` is the `sha256` of exactly those bytes, and its `template_hash` is the `md5` of the raw template file.
 
@@ -512,7 +809,7 @@ A `{{var}}` slot appearing in the template but not in either list is a gap in th
 
 ```bash
 mkdir -p .edikt/state && touch .edikt/state/.migration-in-progress
-# ... issue the Edit(s) into CLAUDE.md's managed region ...
+# ... issue the Edit(s) into $CLAUDE_MD_PATH's managed region ...
 rm -f .edikt/state/.migration-in-progress
 ```
 
@@ -561,7 +858,7 @@ if opaque_values is FAIL:
 new_block = render(current_template, opaque_values)
 Edit $CLAUDE_MD_PATH, replacing only the byte range between [edikt:start] and [edikt:end]
   inclusive, with EDIKT_MIGRATION_IN_PROGRESS=1 set (the INV-005 bypass edikt upgrade already uses).  edikt-guard:allow
-write_record(project_root, template_hash=current_template_hash,
+write_record(project_root, claude_md_path=CLAUDE_MD_PATH, template_hash=current_template_hash,
              template_version=CURRENT_EDIKT_VERSION, managed_hash=sha256(new_block))
 emit_event "upgrade_claude_md_path" { path: "resynth_safe_replace" }
 report "   ⬆ CLAUDE.md — managed block updated (no user edits detected)"
@@ -575,14 +872,14 @@ opaque_values = detemplate(installed_block, current_template)
 if opaque_values is not FAIL AND render(current_template, opaque_values) == installed_block:
   # Already byte-identical to what the current template produces with its own
   # extracted opaque values — genuinely current, just never recorded. Seed silently.
-  write_record(project_root, template_hash=current_template_hash,
+  write_record(project_root, claude_md_path=CLAUDE_MD_PATH, template_hash=current_template_hash,
                template_version=CURRENT_EDIKT_VERSION, managed_hash=sha256(installed_block))
   emit_event "upgrade_claude_md_path" { path: "bootstrap_already_current" }
   report "   ✓ CLAUDE.md — managed block already current (provenance seeded)"
   return
 ```
 
-**Prior-template check (runs before the prompt below; mirrors §2c's check for agents).** A block that no human ever edited can still fail the strict match above: it was written by an earlier release's template, and the current template has text it lacks. Projects set up by `/edikt:init` before init wrote a record are all in this state. Prompting here would be wrong twice over: nothing is in doubt, and with no human to answer the prompt takes `s`, so the project would never receive the update. For each earlier shipped template at `<edikt root>/versions/*/templates/CLAUDE.md.tmpl` (the edikt root resolved as in §0y-bis: `$_edikt_root_g`, or the project-mode root when `.edikt/current/templates` exists; skip the version being installed):
+**Prior-template check (runs before the prompt below; mirrors §2c's check for agents).** A block that no human ever edited can still fail the strict match above: it was written by an earlier release's template, and the current template has text it lacks. Projects set up by `/edikt:init` before init wrote a record are all in this state. Prompting here would be wrong twice over: nothing is in doubt, and with no human to answer the prompt takes `k`, so the project would never receive the update. For each earlier shipped template at `<edikt root>/versions/*/templates/CLAUDE.md.tmpl` (the edikt root resolved as in §0y-bis: `$_edikt_root_g`, or the project-mode root when `.edikt/current/templates` exists; skip the version being installed):
 
 ```
 for prior_template in <edikt root>/versions/*/templates/CLAUDE.md.tmpl (skip the current version):
@@ -605,38 +902,37 @@ for prior_template in <edikt root>/versions/*/templates/CLAUDE.md.tmpl (skip the
 `<version>` is the directory name under `versions/`. The comparison is an exact render match, never a similarity score: one changed byte, in the template's own text or in an opaque value that no longer round-trips, is a mismatch. If no earlier template matches, including when none remain on disk (retention is not guaranteed, see `edikt prune`), fall through to the prompt below and keep its safe default. Absence of a match means "unknown", never "edited": the block may come from a release this machine no longer has, or a config path may have changed since it was written, and either way the check has proved nothing in either direction.
 
 <!-- stop: managed-block-no-provenance -->
-Otherwise, ask via `AskUserQuestion`, showing installed vs. `render(current_template, detemplate_lenient(installed_block, current_template))` — the lenient extractor, not the strict `opaque_values` computed above (which may be `FAIL`). With no human to answer, take the safe side — `s` (skip): no file
-change, no record written, and the question is recorded as answered by default
-rather than given. Nothing overwrites a block whose provenance is unproven:
+Otherwise, ask via `AskUserQuestion`, showing installed vs. `render(current_template, detemplate_lenient(installed_block, current_template))` — the lenient extractor, not the strict `opaque_values` computed above (which may be `FAIL`). Offer exactly two choices, replace or keep. With no human to answer, take the safe side — `k` (keep): no file change, no record written, and the question is recorded as answered by default rather than given. Set `UPGRADE_NOTES=1` and include `CLAUDE.md — kept (no human to answer)` in the final summary.
 
 ```
 CLAUDE.md's managed block has no recorded provenance (first run under this check, or
 an upgrade from before it existed) — currency can't be proven either way.
 
-  [a] Apply current template — overwrite with the current template (carries forward
-                                project summary / build / test / lint / commit-
-                                convention text where extraction could find it)
-  [k] Keep as-is              — record current content as the new baseline; ask again
-                                only if the template changes from here
-  [s] Skip                    — decide later; ask again next upgrade
+  [r] Replace — save the old block first, then use the current template;
+                carry readable opaque values and regenerate unreadable ones as init does
+  [k] Keep    — leave the block and provenance unchanged
 
-Choice [a/k/s]:
+Choice [r/k]:
 ```
 
 | Choice | Action |
 | ------ | ------ |
-| `a` | Edit `$CLAUDE_MD_PATH`'s block to `render(current_template, detemplate_lenient(installed_block, current_template))`, under `EDIKT_MIGRATION_IN_PROGRESS=1`. Write the record. |
-| `k` | Do not modify `$CLAUDE_MD_PATH`. Write the record as a deliberate acceptance of the installed content as the new baseline (`template_hash = current_template_hash`, `managed_hash = sha256(installed_block)`) — a future upgrade compares against this baseline going forward, not against a re-derived "should have matched" value. |
-| `s` | No file change, no record written. Re-asks next upgrade. |
+| `r` | Run **Save, then replace** below. |
+| `k` | Touch no byte of `$CLAUDE_MD_PATH` or the provenance record. Report kept in the summary and set `UPGRADE_NOTES=1`. |
 
-Emit `upgrade_claude_md_bootstrap_resolved { resolution: "a" | "k" | "s" }`.
+Emit `upgrade_claude_md_bootstrap_resolved { resolution: "r" | "k" }`.
 
-**Three-Way Diff Prompt** (mirrors §2c's, scoped to the CLAUDE.md block's byte range):
+**Three-Way Diff Prompt** (comparison only, scoped to the CLAUDE.md block's byte range):
 
 ```bash
-STORED=$(mktemp)    ; printf '%s' "$stored_render"    > "$STORED"
-RESYNTH=$(mktemp)   ; printf '%s' "$current_render"    > "$RESYNTH"
-INSTALLED=$(mktemp) ; printf '%s' "$installed_block"   > "$INSTALLED"
+DIFF_PROBE="$(mktemp -d 2>&1)" || { printf 'managed-block diff UNMEASURED: %s\n' "$DIFF_PROBE"; exit 1; }
+STORED="$DIFF_PROBE/stored"; RESYNTH="$DIFF_PROBE/current"; INSTALLED="$DIFF_PROBE/installed"
+if ! { printf '%s' "$stored_render" > "$STORED" &&
+       printf '%s' "$current_render" > "$RESYNTH" &&
+       printf '%s' "$installed_block" > "$INSTALLED"; }; then
+  echo 'managed-block diff UNMEASURED: could not materialize comparison inputs'
+  rm -rf "$DIFF_PROBE"; exit 1
+fi
 
 if command -v diff3 >/dev/null 2>&1; then
   diff3 -L "old template" -L "your edits" -L "new template" "$STORED" "$INSTALLED" "$RESYNTH"
@@ -645,14 +941,12 @@ else
   echo "── your edits (installed) ──"; cat "$INSTALLED"
   echo "── new template ──"          ; cat "$RESYNTH"
 fi
-rm -f "$STORED" "$RESYNTH" "$INSTALLED"
+rm -rf "$DIFF_PROBE"
 ```
 
 (`$stored_render` / `$current_render` are best-effort: `render` with whatever `detemplate_lenient` extracted against the stored/current template respectively — this prompt is a diff for a human to read, not a value that gets written.)
 
-With no human to answer, take the safe side — `s` (skip): no file change, no
-record write, and the question recorded as answered by default rather than
-given.
+Offer exactly two choices, replace or keep. With no human to answer, take the safe side — `k` (keep): no file change, no record write, and the question recorded as answered by default rather than given. Set `UPGRADE_NOTES=1` and include `CLAUDE.md — kept (no human to answer)` in the final summary.
 
 <!-- stop: managed-block-template-moved -->
 ```
@@ -660,29 +954,70 @@ CLAUDE.md's managed block — template moved AND its structural content doesn't 
 what the stored template would have produced (an Intent → Command table row edited,
 reordered, or other non-{{var}} text changed).
 
-  [a] Apply new template   — overwrites with the current template; only the opaque
-                              values are carried forward, best-effort
-  [k] Keep current          — keep the file as-is; miss this template update
-  [m] Merge interactively   — open $EDITOR with conflict markers
-  [s] Skip                  — decide later; ask again next upgrade
+  [r] Replace — save the old block first, then use the current template;
+                carry readable opaque values and regenerate unreadable ones as init does
+  [k] Keep    — leave the block and provenance unchanged
 
-Choice [a/k/m/s]:
+Choice [r/k]:
 ```
 
 | Choice | Action | `template_hash` written |
 | ------ | ------ | ------------------------ |
-| `a` | Edit `$CLAUDE_MD_PATH`'s block to `render(current_template, detemplate_lenient(installed_block, current_template))`, under `EDIKT_MIGRATION_IN_PROGRESS=1`. | `current_template_hash` |
-| `k` | Do not modify. | left at the OLD stored value — explicitly not advanced, so a future upgrade asks again rather than treating "kept edits" as "now current" |
-| `m` | Write `${CLAUDE_MD_PATH}.merge` with `diff3 -m` conflict markers over just the block. Do not touch `$CLAUDE_MD_PATH` or the record until the merge completes and the user re-runs `/edikt:upgrade`. | unchanged |
-| `s` | No file change. | unchanged, no record write |
+| `r` | Run **Save, then replace** below. | `current_template_hash`, only after a successful replacement |
+| `k` | Touch no byte of the file or provenance record. Report kept and set `UPGRADE_NOTES=1`. | unchanged, no record write |
 
-Emit `upgrade_claude_md_conflict_resolved { resolution: "a" | "k" | "m" | "s" }`.
+Emit `upgrade_claude_md_conflict_resolved { resolution: "r" | "k" }`.
+
+**Save, then replace** (shared by both `r` choices; never used by the keep path).
+Run these operations in order. Saving is the first write: do not create the migration marker, edit the block, or write provenance before it succeeds.
+
+```
+backup_path = ".edikt/state/claude-md-" + utc_date_time + "-" + sha256(installed_block)[:12] + ".md"
+  # utc_date_time is generated locally as YYYYMMDDTHHMMSSZ; digest is lowercase hex.
+  # Validate these generated components against ^[0-9]{8}T[0-9]{6}Z$ and ^[a-f0-9]{12}$.
+try:
+  create .edikt/state/ if needed
+  exclusively create backup_path and write installed_block's exact bytes; close successfully
+  require read_bytes(backup_path) == installed_block
+except save_error:
+  report "CLAUDE.md — kept: old block save failed: <actual error>"
+  UPGRADE_FAILED = 1
+  return   # no block edit, no provenance write, no migration marker
+
+carry = detemplate_lenient(installed_block, stored_template) if available else {}
+fill only missing carry values with detemplate_lenient(installed_block, current_template)
+for each opaque var missing from carry:
+  regenerate that value as /edikt:init produces it from project config and codebase evidence
+  if unavailable: report kept with the reason; UPGRADE_FAILED = 1; return
+new_block = render(current_template, carry)
+require all opaque slots resolved before writing
+create the migration marker bracket above
+try:
+  Edit only $CLAUDE_MD_PATH's sentinel-bounded byte range to new_block
+  verify the installed block equals new_block, preserving all bytes outside the block
+  write_record(project_root, claude_md_path=CLAUDE_MD_PATH, template_hash=current_template_hash,
+               template_version=CURRENT_EDIKT_VERSION, managed_hash=sha256(new_block))
+finally:
+  remove the migration marker, including on refusal or interruption
+report "CLAUDE.md — replaced; old block saved at <backup_path>"
+```
+
+A failed edit or verification keeps `UPGRADE_FAILED=1`; show the error and saved path. Never claim replacement or advance provenance on a failed write.
 
 #### 2c. Agent check — provenance-first
 
 List files in `.claude/agents/`. For each, check if a matching template exists in `$EDIKT_TEMPLATES/agents/`.
 
-**Skip customized agents first.** An agent is customized (and therefore skipped before any hash logic runs) if:
+**Reconcile `agents.declined` and `agents.custom` first.** The two keys mean different things. `agents.custom` lists agents the user customised: the file exists and upgrade must not touch it. `agents.declined` lists optional agents the user turned down: no file, and upgrade must not offer them again. 0.9.1 wrote declined agents into `agents.custom`, so repair that before the skip rule below runs:
+
+In Step 2, apply these changes in memory only. If either list changes, set `STEP2_PENDING=1` and include the proposed edits in Step 3. Use only slugs matching `^[a-z][a-z0-9-]*$` in paths.
+
+1. For each optional agent slug in `agents.custom` with NO file at `.claude/agents/{slug}.md`: move it to `agents.declined` (create the key if absent) and remove it from `agents.custom`. Record `— {slug} moved from agents.custom to agents.declined (no agent file; it was declined, not customised)` for the summary, one line per slug. A slug whose file exists stays in `agents.custom`, untouched.
+2. For each slug in `agents.declined` WITH a file at `.claude/agents/{slug}.md` (installed by hand or with `/edikt:agents`): the entry is stale. Remove it from `agents.declined`, record `— {slug} removed from agents.declined (the agent is installed now)` for the summary, and treat the file normally in the flow below.
+
+Print the recorded lines in the final summary, so every entry moved to `agents.declined` is reported. If `agents.custom` or `agents.declined` ends up empty, leave the key as `[]` rather than deleting the parent `agents:` block.
+
+**Skip customized agents next.** An agent is customized (and therefore skipped before any hash logic runs) if:
 1. It contains `<!-- edikt:custom -->` anywhere in the file, OR
 2. It is listed in `.edikt/config.yaml` under `agents.custom`
 
@@ -781,20 +1116,25 @@ for each installed agent at .claude/agents/{slug}.md:
 Write the three bodies to temp files and invoke `diff3` to show a merged view. On systems without `diff3`, print each section separately under clearly labelled headers.
 
 ```bash
-STORED=$(mktemp) ; echo "$stored_template_resynth"  > "$STORED"
-RESYNTH=$(mktemp); echo "$current_template_resynth" > "$RESYNTH"
-INSTALLED=$(mktemp); cat .claude/agents/{slug}.md   > "$INSTALLED"
+DIFF_PROBE="$(mktemp -d 2>&1)" || { printf 'agent diff UNMEASURED: %s\n' "$DIFF_PROBE"; exit 1; }
+STORED="$DIFF_PROBE/stored"; RESYNTH="$DIFF_PROBE/current"; INSTALLED="$DIFF_PROBE/installed"
+if ! { printf '%s\n' "$stored_template_resynth" > "$STORED" &&
+       printf '%s\n' "$current_template_resynth" > "$RESYNTH" &&
+       cat ".claude/agents/{slug}.md" > "$INSTALLED"; }; then
+  echo 'agent diff UNMEASURED: could not materialize comparison inputs'
+  rm -rf "$DIFF_PROBE"; exit 1
+fi
 
 if command -v diff3 >/dev/null 2>&1; then
   diff3 -L "old template" -L "your edits" -L "new template" \
     "$STORED" "$INSTALLED" "$RESYNTH"
 else
-  echo "── old template (stored_hash=$stored_hash) ──" ; cat "$STORED"
+  printf '── old template (stored_hash=%s) ──\n' "$stored_hash" ; cat "$STORED"
   echo "── your edits (installed) ──"                  ; cat "$INSTALLED"
   echo "── new template (current) ──"                  ; cat "$RESYNTH"
 fi
 
-rm -f "$STORED" "$RESYNTH" "$INSTALLED"
+rm -rf "$DIFF_PROBE"
 ```
 
 Then prompt. With no human to answer, take the safe side — `s` (skip this
@@ -844,11 +1184,14 @@ For each agent that lacks `edikt_template_hash` in its frontmatter and is NOT cu
 # agent (backend.md, frontend.md, qa.md each carry several such blocks) —
 # this is the same apply_stack_filter(config.stack) the provenance-first
 # flow's Step 5/6/7 already runs before every one of its comparisons.
-FILTERED_TEMPLATE=$(mktemp)
-apply_stack_filter "$EDIKT_TEMPLATES/agents/{slug}.md" config.stack > "$FILTERED_TEMPLATE"
+FILTERED_TEMPLATE="$(mktemp 2>&1)" || { printf 'agent classification UNMEASURED: %s\n' "$FILTERED_TEMPLATE"; exit 1; }
+if ! apply_stack_filter "$EDIKT_TEMPLATES/agents/{slug}.md" config.stack > "$FILTERED_TEMPLATE"; then
+  echo 'agent classification UNMEASURED: could not materialize the stack-filtered template'
+  rm -f "$FILTERED_TEMPLATE"; exit 1
+fi
 
-template_hash=$(md5 -q "$FILTERED_TEMPLATE" 2>/dev/null || md5sum "$FILTERED_TEMPLATE" 2>/dev/null | awk '{print $1}')
-installed_hash=$(md5 -q .claude/agents/{slug}.md 2>/dev/null || md5sum .claude/agents/{slug}.md 2>/dev/null | awk '{print $1}')
+template_hash=$(md5 -q "$FILTERED_TEMPLATE" 2>/dev/null || md5sum "$FILTERED_TEMPLATE" 2>/dev/null | awk '{print $(1)}')
+installed_hash=$(md5 -q ".claude/agents/{slug}.md" 2>/dev/null || md5sum ".claude/agents/{slug}.md" 2>/dev/null | awk '{print $(1)}')
 ```
 
 - If customized → skip (note as "custom — skipped")
@@ -878,7 +1221,7 @@ Do NOT touch agents that have no matching template (user-created agents) or that
 New agents are classified as **core** or **optional**:
 
 - **Core agents** are installed automatically — they're required for edikt's governance mechanisms to work. The evaluator agents (`evaluator.md`, `evaluator-headless.md`) are core: the plan harness and quality gates depend on them. Note the two are not equivalent artifacts: `evaluator.md` carries frontmatter and is Task-dispatched via `subagent_type: evaluator` (registered in `templates/agents/_registry.yaml`'s `always:` list); `evaluator-headless.md` has no frontmatter and is never Task-dispatched — it is a raw prompt body that hook scripts pipe into `claude -p` directly, so it is correctly absent from `_registry.yaml`. "Core" here means "installed unconditionally," not "registered as a subagent."
-- **Optional agents** (all other specialist agents) are offered to the user with a description of what they do. The user chooses which to install.
+- **Optional agents** (all other specialist agents) are offered to the user with a description of what they do. The user chooses which to install. An optional agent whose slug is in `agents.declined` is not offered again (2c has already dropped the stale entries whose file exists).
 
 **The subject set is the REGISTRY, never the project's contents.** `$EDIKT_TEMPLATES/agents/_registry.yaml`
 declares an `always:` list — the agents every project gets, because a tier-1
@@ -889,40 +1232,47 @@ review reads as a specialist's without one having run.
 
 Walking what the project HAS can only ever find what is already there, so an
 agent the registry declares and the project lacks is unreachable from that
-loop and its absence reads as nothing to do. Install every missing one:
+loop and its absence reads as nothing to do. List every missing one, and write
+nothing: this step only detects, and the copy happens in Step 5 after the
+confirmation.
 
 ```bash
-# edikt-test-block: always-installed-agents
-ALWAYS="$(awk '/^always:/{f=1;next} /^[a-z_]+:/{f=0} f && /^  - /{print $2}' "$EDIKT_TEMPLATES/agents/_registry.yaml")"
+ALWAYS="$(awk '/^always:/{f=1;next} /^[a-z_]+:/{f=0} f && /^  - /{print $(2)}' "$EDIKT_TEMPLATES/agents/_registry.yaml")" || { echo 'always-installed agents UNMEASURED: could not read registry' >&2; exit 1; }
+[ -n "$ALWAYS" ] || { echo 'always-installed agents UNMEASURED: registry declares no agents' >&2; exit 1; }
 AGENT_FAILS=0
-for slug in $ALWAYS; do
+AGENT_COUNT=0
+AGENT_EXPECTED="$(printf '%s\n' "$ALWAYS" | awk 'END {print NR}')"
+# Both shells split unquoted command substitution; no here-document temp file.
+for slug in $(printf '%s\n' "$ALWAYS"); do
+  AGENT_COUNT=$((AGENT_COUNT+1))
+  printf '%s\n' "$slug" | grep -qE '^[A-Za-z0-9._-]+$' || { echo 'invalid registry agent slug' >&2; exit 1; }
   src="$EDIKT_TEMPLATES/agents/$slug.md"
   dst=".claude/agents/$slug.md"
-  [ -f "$src" ] || { echo "  ⚠ Agent            $slug declared in the registry but absent from the payload — reinstall edikt"; AGENT_FAILS=$((AGENT_FAILS+1)); continue; }
+  [ -f "$src" ] || { printf '%s\n' "  ⚠ Agent            $slug declared in the registry but absent from the payload — reinstall edikt"; AGENT_FAILS=$((AGENT_FAILS+1)); continue; }
   if [ ! -f "$dst" ]; then
-    if mkdir -p .claude/agents 2>/dev/null && cp "$src" "$dst" 2>/dev/null && cmp -s "$src" "$dst"; then
-      echo "  ✓ Agent            installed $slug (declared always-installed; it was missing)"
-    else
-      echo "  ✗ Agent            $slug NOT installed: the copy into .claude/agents/ failed (this directory may be write-protected in this session); the dispatch to $slug will not reach a specialist until it is installed"
-      AGENT_FAILS=$((AGENT_FAILS+1))
-    fi
+    printf '%s\n' "  ⬆ Agent            $slug — declared always-installed, missing"
+    STEP2_PENDING=1
   fi
 done
+if [ "$AGENT_COUNT" -ne "$AGENT_EXPECTED" ]; then
+  printf 'always-installed agents UNMEASURED: processed %s of %s registry entries\n' "$AGENT_COUNT" "$AGENT_EXPECTED" >&2
+  AGENT_FAILS=$((AGENT_FAILS+1))
+fi
 [ "$AGENT_FAILS" -eq 0 ]
 ```
 
-A non-zero result here is reported in the Step 3 summary as agents NOT installed, never as installed, and the upgrade continues.
+Carry the missing slugs to Step 3, which lists each as "will install".
+Set `STEP2_PENDING=1` for any missing agent. A failed registry check or a missing template sets `UPGRADE_FAILED=1` and must be reported.
 
-An agent already present is left to the provenance flow below — this step adds
-what the registry declares and the project lacks, and nothing else. `edikt
+An agent already present is left to the provenance check above. `edikt
 doctor` reports the same gap as a 🔴 with the count, so a project that skips
 this step still sees it.
 
 ```
 New agents in v{version}:
 
-  Installed automatically (core):
-  ✓ evaluator-headless.md — headless phase-end evaluator (required by plan harness)
+  Will install after confirmation (always):
+  ⬆ evaluator.md — required by the plan harness
 
   Available (choose which to add):
   [1] gtm.md — go-to-market strategy review
@@ -930,11 +1280,11 @@ New agents in v{version}:
   [a] Install all    [s] Skip all    [1,2] Install selected
 ```
 
-Core agents that the user doesn't want can be disabled after install:
+Optional agents that the user no longer wants can be disabled after install:
 - Delete `.claude/agents/{slug}.md` to remove
-- Add to `agents.custom` in `.edikt/config.yaml` to skip on future upgrades
+- Add to `agents.declined` in `.edikt/config.yaml` so future upgrades don't offer it again
 
-If the user declines an optional agent, add it to `agents.custom` in config so future upgrades don't ask again.
+If the user declines an optional agent, include it in the proposed `agents.declined` edits for Step 5 so future upgrades don't ask again. Do not use `agents.custom` for this: that key means the user customised an installed agent. A slug already in `agents.declined` is not offered. If its file exists, the entry is stale and 2c removes it.
 
 After installing or updating any agent, output: `Note: Agents register at session start — restart Claude Code to dispatch them natively. Until then, commands fall back automatically.`
 
@@ -1003,28 +1353,39 @@ The three per-artifact project templates (`.edikt/templates/adr.md`, `invariant.
 
 #### 2e. Rule packs check
 
-If `.claude/rules/` does not exist or contains no `.md` files → mark rule packs as "nothing installed, skip" (not outdated).
+**The subject set is the project's `rules:` mapping in `.edikt/config.yaml` (its keys), never the contents of `.claude/rules/`.** That directory is shared with compiled governance (`governance.md` and `governance/`), which is not a rule pack, and walking what is installed can only find what is already there: a pack the config declares and the project lacks would read as nothing to do.
 
-Otherwise, same logic as `/edikt:rules-update`:
-- Compare `version:` frontmatter in installed vs template
+- `rules:` absent, null or `{}` → the project opted out of rule packs. Skip, and report `no rule packs declared` in the Step 3 summary.
+- Otherwise, take each key as a pack name. A name that does not match `^[a-z][a-z0-9-]*$` is reported as invalid and skipped; it is never put in a path.
+- A pack with `.claude/rules/<name>.md` present is **installed**: compare it as below.
+- **Overridden:** a pack with `.edikt/rules/<name>.md` (else the legacy `.edikt/templates/<name>.md`) is the project's own. It is installed from the override and is never "outdated" against the template, whatever the template's `version:`. Report it as `<name>: overridden (<override path>)` and do not replace it from the template. Only the drift comparison below applies to it, and its Overwrite reinstalls from the override.
+- A pack with no `.claude/rules/<name>.md` is **declared, not installed**. If `templates/rules/_registry.yaml` under `$EDIKT_TEMPLATES` has no entry for the name and the project has no override file for it, report it as `declared, unknown to this version` and install nothing. Otherwise list it for the Step 3 summary and install it in Step 5 once the user confirms.
+
+Installed packs, same logic as `/edikt:rules-update`:
+- Compare `version:` frontmatter in installed vs template, except for an overridden pack (above)
 - Only flag as outdated if installed version < template version
 - Skip files without `<!-- edikt:generated -->` marker (manually edited)
 - Skip files not in the registry (custom rules)
-- **Hash comparison, normalised (SR-005):** For files with `edikt:generated` marker, compare against the template using normalised content, not raw bytes. Comparing raw bytes flags a line-ending conversion or trailing-whitespace stripping — the shapes a checkout under `core.autocrlf` or an editor's save-on-format applies to any tracked file — as a user edit, on a file the user never touched. (This is NOT the same class of problem §2c's stack-filter step solves, and it does not transfer here: no rule-pack template under `templates/rules/` carries an `<!-- edikt:stack:... -->` block, so §2c applies no filter §2e would need to match, and `edikt`'s own `PostToolUse` hook has no `.md` case — it never touches a rule pack. The reachable producers of a byte-level, non-content difference on this path are a line-ending/whitespace-normalising checkout or editor, nothing edikt itself runs.) Normalise both sides before hashing, never after — a real edit still changes the normalised content and is still caught. The block **emits its decision** rather than only assigning it — a value assigned to a shell variable dies with its subshell, and only a printed line is something a caller (or a test) can observe:
+- **Hash comparison, normalised (SR-005):** For files with `edikt:generated` marker, compare against the template using normalised content, not raw bytes. Comparing raw bytes flags a line-ending conversion or trailing-whitespace stripping — the shapes a checkout under `core.autocrlf` or an editor's save-on-format applies to any tracked file — as a user edit, on a file the user never touched. (This is NOT the same class of problem §2c's stack-filter step solves, and it does not transfer here: no rule-pack template under `templates/rules/` carries an `<!-- edikt:stack:... -->` block, so §2c applies no filter §2e would need to match, and `edikt`'s own `PostToolUse` hook has no `.md` case — it never touches a rule pack. The reachable producers of a byte-level, non-content difference on this path are a line-ending/whitespace-normalising checkout or editor, nothing edikt itself runs.) The expected side is what init would install, not the raw template: the project override (`.edikt/rules/`, then the legacy `.edikt/templates/`) or the template, with no extension file (extension files are not supported yet), so a pack installed from an override is not reported as edited. Normalise both sides before hashing, never after — a real edit still changes the normalised content and is still caught. The block **emits its decision** rather than only assigning it — a value assigned to a shell variable dies with its subshell, and only a printed line is something a caller (or a test) can observe:
 
 ```bash
 # edikt-test-block: rule-pack-drift-normalisation
-# Input: $1 = a file path. Output: stdout = its drift-comparison form.
+# Input: the first argument is a file path. Output: stdout = its drift-comparison form.
 normalize_for_drift() {
-  sed -e 's/\r$//' -e 's/[[:space:]]*$//' "$1" | awk '
-    NR>1 { print prev }
-    { prev=$0 }
-    END { if (NR>0) print prev }
-  '
+  sed -e 's/\r$//' -e 's/[[:space:]]*$//' "${1}"
 }
-INSTALLED_NORM=$(normalize_for_drift ".claude/rules/${name}.md")
-TEMPLATE_NORM=$(normalize_for_drift "$EDIKT_TEMPLATES/rules/${tier}/${name}.md")
-if [ "$INSTALLED_NORM" != "$TEMPLATE_NORM" ]; then
+# What init would install: the project override (.edikt/rules/, else the legacy
+# .edikt/templates/), else the built-in pack. No extension file is read.
+EXPECTED="$EDIKT_TEMPLATES/rules/${tier}/${name}.md"
+[ -f ".edikt/templates/${name}.md" ] && EXPECTED=".edikt/templates/${name}.md"
+[ -f ".edikt/rules/${name}.md" ] && EXPECTED=".edikt/rules/${name}.md"
+RULE_DRIFT=""
+INSTALLED_NORM=$(normalize_for_drift ".claude/rules/${name}.md") || RULE_DRIFT=unmeasured
+TEMPLATE_NORM=$(normalize_for_drift "$EXPECTED") || RULE_DRIFT=unmeasured
+if [ "${RULE_DRIFT:-}" = unmeasured ]; then
+  printf 'RULE_DRIFT=unmeasured\n' >&2
+  return 1 2>/dev/null || exit 1
+elif [ "$INSTALLED_NORM" != "$TEMPLATE_NORM" ]; then
   RULE_DRIFT=modified
 else
   RULE_DRIFT=clean
@@ -1032,11 +1393,13 @@ fi
 printf 'RULE_DRIFT=%s\n' "$RULE_DRIFT"
 ```
 
+  If the block fails, keep the installed file and report the check as unmeasured with `UPGRADE_FAILED=1`.
+
   `RULE_DRIFT=modified` is what flags a pack as edited below — never a raw hash. If hashes (now: normalised forms) differ, flag as modified:
   ```
   ⚠ .claude/rules/go.md has edikt:generated marker but content differs from template.
 
-    [1] Overwrite — replace with latest template
+    [1] Overwrite — reinstall what init would install: your override if you have one, else the latest template
     [2] Keep mine — remove the marker, edikt won't touch this file again
     [3] Show diff — see what changed before deciding
   ```
@@ -1060,6 +1423,7 @@ Hooks (.claude/settings.json)
 Agents (.claude/agents/)
   ⬆  dba.md   — template added 12 lines (pure expansion, safe to apply)
   ⚠  security.md  — installed file has 8 lines not in template (USER DIVERGENCE — preview diff before accepting)
+  ⬆  evaluator.md  — declared always-installed, missing (will install)
   ✓  architect.md  — up to date
   ✓  sidecar-extractor.md  — up to date
      Extraction contract (installed now): <the line from the first Step 2c call, verbatim>
@@ -1103,19 +1467,109 @@ When both exits were 0: nothing beneath them.
 This is information ahead of the confirmation in Step 4, not a question: it adds no prompt and changes no default. When a line says the state is UNMEASURED, it ends with what to do about it: show it in full, and do not attempt that repair yourself, because changing an agent file is the user's decision.
 <!-- contract-report:upgrade-step3:end -->
 
-If no rule packs are installed (`.claude/rules/` is missing or empty), show:
+Declared packs that are not installed are listed in this summary, one line each, before the confirmation. Say that the pack was declared and missing, and that removing its entry from `rules:` in `.edikt/config.yaml` is how to keep it out, because a pack deleted on purpose comes back otherwise:
 ```
 Rule packs (.claude/rules/)
-  —  no rule packs installed
+  ⬆  go.md           — declared in rules:, not installed (will be installed; remove "go" from rules: to keep it out)
+  ?  my-pack.md      — declared, unknown to this version (nothing installed)
 ```
-Do NOT show any `⬆` icon for rules in this case.
 
-If everything is already up to date:
+When `rules:` is absent or empty, show:
 ```
-✅ Already up to date — nothing to upgrade.
+Rule packs (.claude/rules/)
+  —  no rule packs declared
 ```
+When `rules:` names packs and none is installed, show the `⬆` lines above and no "up to date" lines; the count in the closing line is "N declared, not installed (will be installed)". Never show "no rule packs installed": it conflates a project that opted out with one that has packs to install.
+
+#### Maintenance preview — use the apply blocks themselves
+
+Before Step 4, assemble ONE Bash tool call from this command text:
+
+1. Copy the `maintenance-preview-preamble` shell block below, verbatim.
+2. Append every shell block whose first line is
+   `# edikt-test-block: <name>-maintenance`, verbatim, in document order.
+   These blocks appear in Steps 5 and 6; include each exactly once, without
+   running their surrounding apply instructions or the version-pin writer.
+3. Append the `maintenance-preview-close` shell block below, verbatim.
+
+Execute that assembled script once, in the project working directory, with
+all saved Step 1–3 shell inputs restored (including `EDIKT_BIN`,
+`EDIKT_TEMPLATES`, `INSTALLED_VERSION`, `PROJECT_VERSION` and the accumulated
+`UPGRADE_*` results). Do not use separate shells or subshells for its blocks:
+they share counters and pending-work state. Repeating a block fails, so a
+duplicate cannot compensate for an omitted block. Use the body the host supplied;
+no command-file lookup or repository knowledge is needed.
+
+Each maintenance block supports detect and apply modes and increments the
+shared counter only after completing its detect evaluation. A repository test
+checks the literal expected count against all tagged maintenance blocks,
+rejects duplicate tags, missing increments or detect branches and unsupported
+fences, replacing the self-scanner's no-second-list guarantee.
+A missing, empty, incomplete or failed preview is an error, never a no-op.
+Detection writes no project files. Its read-only stale-plan call runs only
+when the recorded and installed versions match; a version change already
+requires confirmation and defers that gated pass until after the pin write.
+
+```bash
+# edikt-test-block: maintenance-preview-preamble
+MAINTENANCE_MODE=detect
+MAINTENANCE_PENDING=0
+MAINTENANCE_EVALUATED=0
+MAINTENANCE_PREVIEWED=no
+MAINTENANCE_COMPLETED=:
+maintenance_record_evaluation() {
+  case "$MAINTENANCE_COMPLETED" in
+    *":${1}:"*) echo 'maintenance preview UNMEASURED: duplicate evaluation' >&2; exit 1 ;;
+  esac
+  MAINTENANCE_COMPLETED="${MAINTENANCE_COMPLETED}${1}:"
+}
+```
+
+The closing block goes after all tagged maintenance blocks in that same call:
+
+```bash
+# edikt-test-block: maintenance-preview-close
+MAINTENANCE_EXPECTED=3
+[ "${MAINTENANCE_EVALUATED:-0}" -gt 0 ] &&
+  [ "${MAINTENANCE_EVALUATED:-0}" -eq "$MAINTENANCE_EXPECTED" ] || { echo 'maintenance preview UNMEASURED: incomplete evaluation' >&2; exit 1; }
+MAINTENANCE_MODE=apply
+MAINTENANCE_PREVIEWED=yes
+printf 'Maintenance preview: %s/%s passes evaluated; may have work=%s\n' "$MAINTENANCE_EVALUATED" "$MAINTENANCE_EXPECTED" "$MAINTENANCE_PENDING"
+```
+
+Carry these results across tool calls. Set `STEP2_PENDING=0` only after all
+Step 2 checks found nothing to apply; otherwise set it to `1`. Include any
+deferred migration case that needs a write in pending work. Missing results
+are unmeasured, never zero. Include each preview's proposed change in the plan.
+Run report-only passes (compile schema note and remaining post-upgrade reports)
+on either path; they do not need confirmation. Their notes still set
+`UPGRADE_NOTES=1` and prevent an unqualified already-current result.
 
 ### 4. Confirm
+
+First run this decision using the preview results, not another detection list:
+
+```bash
+# edikt-test-block: upgrade-confirmation-decision
+[ "${MAINTENANCE_PREVIEWED:-no}" = yes ] || { echo 'maintenance preview UNMEASURED — cannot decide confirmation' >&2; exit 1; }
+case "${STEP2_PENDING:-unknown}:${MAINTENANCE_PENDING:-unknown}" in
+  0:0|0:1|1:0|1:1) : ;;
+  *) echo 'upgrade work UNMEASURED — cannot decide confirmation' >&2; exit 1 ;;
+esac
+UPGRADE_NEEDS_CONFIRMATION=yes
+if [ "$INSTALLED_VERSION" = "$PROJECT_VERSION" ] &&
+   [ "$STEP2_PENDING" = 0 ] && [ "$MAINTENANCE_PENDING" = 0 ] &&
+   [ "$UPGRADE_FAILED" = 0 ]; then
+  UPGRADE_NEEDS_CONFIRMATION=no
+fi
+```
+
+On `UPGRADE_NEEDS_CONFIRMATION=no`, ask no question. Skip the Step 5 apply
+blocks, the version-pin writer and all deferred writes; finish the read-only
+reports and final result in Step 6. Set `POST_PIN_READY=1` for the wording
+report only: the pin read in Step 1 already matches, so that report is reachable
+without a pin write. The matching pin stays byte-identical.
+On `yes`, continue below. Silence is cancellation only on this work path.
 
 **If any agent has USER DIVERGENCE**, prompt for each diverged agent
 individually BEFORE the main confirmation. With no human to answer, take the
@@ -1157,7 +1611,32 @@ Apply these upgrades? (y/n/select)
 
 **Agents classified as PURE EXPANSION** can be auto-applied with `y` without individual confirmation — they're provably safe (no deletions).
 
-Wait for response. If `select`, ask separately for each section.
+Wait for response when work is pending, including on an already-pinned project. Confirmation covers
+the maintenance passes as well as the selected sections. If `select`, ask
+separately for each section; do not raise the pin if the user cancels, or while
+any selected apply work has failed. Capture an affirmative response as
+`UPGRADE_CONFIRMED=yes`; a default, silence or cancellation is not affirmative.
+
+Pass the captured answer as `UPGRADE_ANSWER` to this block; leave it unset
+when nobody answered. Run it on either path — the no-work path emits no prompt
+and does not grant confirmation. On `select`, collect section choices before
+setting `UPGRADE_CONFIRMED=yes` and applying the selected work.
+
+```bash
+# edikt-test-block: upgrade-confirmation-answer
+UPGRADE_CONFIRMED=no
+case "${UPGRADE_NEEDS_CONFIRMATION:-unknown}" in
+  no) : ;;
+  yes)
+    printf '%s\n' 'Apply these upgrades? (y/n/select)'
+    case "${UPGRADE_ANSWER:-n}" in
+      y) UPGRADE_CONFIRMED=yes ;;
+      select) : ;; # The host collects section choices before applying anything.
+      *) echo 'Upgrade cancelled — approval still outstanding; no upgrades applied.'; exit 1 ;;
+    esac ;;
+  *) echo 'confirmation decision UNMEASURED' >&2; exit 1 ;;
+esac
+```
 
 With no human to answer, take the safe side — `n`: print the upgrade plan,
 apply nothing, record the answer as taken by default rather than given, and
@@ -1169,13 +1648,36 @@ If cancelled:
 Upgrade cancelled — no changes made.
 ```
 
+On cancellation, do not write the pin or run the deferred calls. List them as
+**still owed**, with these commands, explicitly labelled to run only after a
+confirmed `/edikt:upgrade` records the version:
+
+- Wording report, when Step 1.5b ran: `EDIKT_INVOKER=/edikt:upgrade "$EDIKT_BIN" gov check-rules`.
+- Duplicate-id repair, when reported: `EDIKT_INVOKER=/edikt:upgrade "$EDIKT_BIN" gov compile --skip-verify`.
+- Each pending per-artifact case: its exact `/edikt:adr:compile <record-path>`,
+  `/edikt:invariant:compile <record-path>`, `/edikt:guideline:compile <record-path>`,
+  or `/edikt:gov:reextract <id>` command, with the actual record/id.
+- Stale-plan cleanup: `EDIKT_INVOKER=/edikt:upgrade "$EDIKT_BIN" phasea prune-stale`.
+
+The remedy while the pin is still old is to re-run `/edikt:upgrade` and confirm;
+these deferred commands are not instructions to bypass the gate now.
+
 ### 5. Apply Upgrades
 
 #### Hooks
 
-**Do this merge via the `Bash` tool (e.g. a `python3` read-modify-write), not the `Edit` or `Write` tool.** `.claude/settings.json` is JSON-hosted, and INV-005's JSON-region verification variant is not yet implemented — the `PreToolUse` guard (`templates/hooks/pre-tool-use.sh`) unconditionally denies any `Edit`/`Write` to it, since it cannot yet distinguish a safe edit from one that empties the `deny` list or drops a hook registration. That deny only intercepts the `Edit`/`Write` tools — it has no visibility into a write issued through `Bash` — so performing the merge below as a `Bash`-invoked script is the sanctioned path, not a workaround around a bug. See the guard's own comment (`pre-tool-use.sh`, the `settings.json` branch) for the full reasoning.  edikt-guard:allow
+If §2a set `PROJECT_SETTINGS_REPAIR_FAILED=1`, skip this entire subsection's project settings writes. The repair remains owed; do not use the merge below to retry it.
 
-Read the current `.claude/settings.json`. Read the template. Run the merge from the project root with `HOOK_DIR` from §2a in its environment (`HOOK_DIR="$HOOK_DIR" python3 …`), so the hooks it adds carry the same portable form the pre-flight wrote.
+**Use the `Bash` tool for the settings merge.** The managed-region guard
+protects `.claude/settings.json` against `Edit` and `Write`. Read the current
+file and template from the project root. Use a JSON processor already
+available to the host, such as `jq`, with the portable `HOOK_DIR` from §2a
+passed as data. The pseudocode below specifies the transformation. It
+requires no Python interpreter on the user's machine. If no JSON processor
+is available, leave settings untouched and report the merge as outstanding.
+Preserve unrelated settings and custom hooks, including those with a
+template basename under a different directory. Keep each group's `matcher`
+and `if` selectors.
 
 Merge at the individual command-BASENAME level, never by replacing a whole hook type's array — a whole-array replace silently discards user-added entries under that type, and a type-level "already present, skip" check silently leaves out any template basename the installed array doesn't yet have (§2a above). Two passes: add what §2a found missing, then remove what a release retired (never a user's own addition):
 
@@ -1316,15 +1818,59 @@ measured cost from the hook journal, so a declined removal is still visible.
 
 #### Agents
 
+Save the confirmed `agents.custom` and `agents.declined` edits from Step 2c without changing other config keys. Only report completed edits.
+
 For each outdated agent:
 1. Read the installed file
 2. Read the template
 3. Replace the installed file with the template content
 4. Print, once per run in which any agent was replaced: `agents replaced — the host caches agent definitions at session start; restart the session before the next extraction, or the old definition runs and the fix appears not to have landed.` (This is the documented field failure: an extractor re-run in the same session reproduced an over-claim the new template forbids, D58.)
 
-For each new **core** agent (evaluator):
-1. Copy the template to `.claude/agents/{slug}.md`
-2. Report: `✓ Installed evaluator.md — core (required by plan harness)`
+For each missing always-installed agent listed in Step 3, install it now that the upgrade is confirmed, and report each one by name. A copy that failed is reported as NOT installed, never as installed:
+
+```bash
+# edikt-test-block: always-installed-agents
+ALWAYS="$(awk '/^always:/{f=1;next} /^[a-z_]+:/{f=0} f && /^  - /{print $(2)}' "$EDIKT_TEMPLATES/agents/_registry.yaml")" || { echo 'always-installed agents UNMEASURED: could not read registry' >&2; exit 1; }
+[ -n "$ALWAYS" ] || { echo 'always-installed agents UNMEASURED: registry declares no agents' >&2; exit 1; }
+AGENT_FAILS=0
+AGENT_COUNT=0
+AGENT_EXPECTED="$(printf '%s\n' "$ALWAYS" | awk 'END {print NR}')"
+# Both shells split unquoted command substitution; no here-document temp file.
+for slug in $(printf '%s\n' "$ALWAYS"); do
+  AGENT_COUNT=$((AGENT_COUNT+1))
+  printf '%s\n' "$slug" | grep -qE '^[A-Za-z0-9._-]+$' || { echo 'invalid registry agent slug' >&2; exit 1; }
+  src="$EDIKT_TEMPLATES/agents/$slug.md"
+  dst=".claude/agents/$slug.md"
+  [ -f "$src" ] || { printf '%s\n' "  ⚠ Agent            $slug declared in the registry but absent from the payload — reinstall edikt"; AGENT_FAILS=$((AGENT_FAILS+1)); continue; }
+  if [ ! -f "$dst" ]; then
+    if mkdir -p .claude/agents && cp "$src" "$dst" && cmp -s "$src" "$dst"; then
+      printf '%s\n' "  ✓ Agent            installed $slug (declared always-installed; it was missing)"
+    else
+      printf '  ✗ Agent            %s NOT installed: copy or verification failed; the dispatch will not reach a specialist until it is installed\n' "$slug"
+      printf '  Run: mkdir -p .claude/agents && cp %q %q\n' "$src" "$dst"
+      AGENT_FAILS=$((AGENT_FAILS+1))
+    fi
+  fi
+done
+if [ "$AGENT_COUNT" -ne "$AGENT_EXPECTED" ]; then
+  printf 'always-installed agents UNMEASURED: processed %s of %s registry entries\n' "$AGENT_COUNT" "$AGENT_EXPECTED" >&2
+  AGENT_FAILS=$((AGENT_FAILS+1))
+fi
+[ "$AGENT_FAILS" -eq 0 ]
+```
+
+A non-zero result here is reported in the final summary as agents NOT installed, never as installed, and the upgrade continues. Show the copy's own error text and the printed command for each missing agent; the user can run that exact command from the project root.
+
+**If the shell cannot write into `.claude/agents/`, use the same route as the skill package step (§2c.1).** For each missing agent, in this order, one tool call per step:
+
+1. Create the marker, in one Bash call: `mkdir -p .edikt/state && touch .edikt/state/.migration-in-progress`.
+2. Write `.claude/agents/{slug}.md` with the Write tool, content byte-identical to `$EDIKT_TEMPLATES/agents/{slug}.md`.
+3. Verify and remove the marker, in one Bash call that removes it whether or not the comparison passes: `cmp -s "$EDIKT_TEMPLATES/agents/{slug}.md" ".claude/agents/{slug}.md"; rc=$?; rm -f .edikt/state/.migration-in-progress; exit "$rc"`.
+4. Report the agent installed only when that comparison passed; otherwise report it NOT installed and say why. Never leave the marker behind, including when step 2 is refused or interrupted: if the Write fails, still run step 3 before anything else. A marker left on disk switches the write guard off for the whole project.
+
+Keep the failed shell attempt in the report. Clear that agent's outstanding failure only after the comparison passed; an agent still NOT installed keeps `UPGRADE_FAILED=1`, so the upgrade is never reported complete while its install is owed. If the Write is refused too, carry the printed user command into the summary.
+
+The registry loop already covers `evaluator.md`. Do not copy or report it twice.
 
 **`evaluator-headless.md` is NOT copied here, and must not be.** It has no frontmatter, is never Task-dispatched, and every caller resolves it from the install root — `${EDIKT_ROOT:-${EDIKT_HOME:-$HOME/.edikt}}/current/templates/agents/evaluator-headless.md`, or the project-mode `.edikt/current/templates/agents/...` (see `commands/sdlc/plan.md`'s headless branch). Nothing reads `.claude/agents/evaluator-headless.md`.
 
@@ -1336,8 +1882,8 @@ For each new **optional** agent the user accepted:
 
 For each new optional agent the user declined:
 1. Do NOT install
-2. Add slug to `agents.custom` in `.edikt/config.yaml` so future upgrades don't ask again
-3. Report: `— Skipped gtm.md (added to agents.custom)`
+2. Add slug to `agents.declined` in `.edikt/config.yaml` so future upgrades don't ask again
+3. Report: `— Skipped gtm.md (added to agents.declined)`
 
 Skip agents without a matching template. Skip user-created agents (no matching template slug).
 
@@ -1350,7 +1896,11 @@ agent provenance flow does. Nothing further happens here.
 
 #### Rule packs
 
-Same as `/edikt:rules-update` logic — replace outdated packs, skip manually edited and custom ones.
+Same as `/edikt:rules-update` logic — replace outdated packs, skip manually edited, custom and overridden ones. A pack with an override (`.edikt/rules/<name>.md`, else the legacy `.edikt/templates/<name>.md`) is never replaced from the template here.
+
+When `rules.<name>.extend` is set (block or flow style) for a pack this step installs or replaces, print one line, never skip it silently: `⚠ <name>: rules.<name>.extend (<file>) is not applied in this version — copy the pack into .edikt/rules/<name>.md and add the rules there`
+
+For each pack listed as declared, not installed in Step 3, install it exactly as `/edikt:init` installs a rule pack: follow the rule-install procedure under `.claude/rules/` in `commands/init.md` (the project override first, otherwise the template at the tier path `templates/rules/_registry.yaml` gives for the name, written to `.claude/rules/<name>.md`, including its not-applied notice for a configured extension file). Do not restate or vary those steps here. Report each one by name as installed because it was declared and missing, and report a failed write as NOT installed with the reason.
 
 #### Compiled governance — remove what this version retired
 
@@ -1376,15 +1926,30 @@ produces:
    too.
 
 ```bash
-if [ -d .claude/rules/governance ]; then
+# edikt-test-block: retired-governance-maintenance
+case "${MAINTENANCE_MODE:-apply}" in
+  detect) : ;;
+  apply) [ "${UPGRADE_CONFIRMED:-no}" = yes ] || { echo 'governance maintenance not confirmed' >&2; exit 1; } ;;
+  *) echo 'invalid maintenance mode' >&2; exit 1 ;;
+esac
+if [ -e .claude/rules/governance ]; then
+  [ -d .claude/rules/governance ] && [ -r .claude/rules/governance ] &&
+    [ -x .claude/rules/governance ] || { echo 'governance maintenance UNMEASURED: directory unavailable' >&2; exit 1; }
   # 1. Retired by name, with the release that retired each.
   for retired in directive-index.yaml; do
     if [ -e ".claude/rules/governance/$retired" ]; then
-      rm -f ".claude/rules/governance/$retired"
-      echo "  ✓ Governance       removed $retired (retired with the write-time channel)"
+      if [ "${MAINTENANCE_MODE:-apply}" = detect ]; then
+        MAINTENANCE_PENDING=1
+        printf '%s\n' "  · Governance       will remove $retired (retired with the write-time channel)"
+      else
+        rm -f ".claude/rules/governance/$retired" || exit 1
+        UPGRADE_CHANGED=1
+        printf '%s\n' "  ✓ Governance       removed $retired (retired with the write-time channel)"
+      fi
     fi
   done
 
+  if [ "${GOVERNANCE_NOTES_REPORTED:-no}" != yes ]; then
   # 2. Anything else the manifest does not claim: REPORTED, not removed.
   # A missing manifest means the project has not compiled since the surface
   # existed — say that, rather than treating every file as unclaimed.
@@ -1393,13 +1958,23 @@ if [ -d .claude/rules/governance ]; then
       [ -e "$f" ] || continue
       base="$(basename "$f")"
       [ "$base" = "manifest.yaml" ] && continue
+      # Already handled above; it will be absent in apply mode.
+      [ "$base" = "directive-index.yaml" ] && continue
       if ! grep -qF -- "$base" .claude/rules/governance/manifest.yaml; then
-        echo "  ⚠ Governance       $base is not listed in manifest.yaml — not produced by this compiler; review and delete by hand"
+        UPGRADE_NOTES=1
+        printf '%s\n' "  ⚠ Governance       $base is not listed in manifest.yaml — not produced by this compiler; review and delete by hand"
       fi
     done
   else
+    UPGRADE_NOTES=1
     echo "  · Governance       manifest.yaml absent — leftover surfaces UNMEASURED (run /edikt:gov:compile)"
   fi
+  GOVERNANCE_NOTES_REPORTED=yes
+  fi
+fi
+if [ "${MAINTENANCE_MODE:-apply}" = detect ]; then
+  maintenance_record_evaluation retired-governance-maintenance || exit $?
+  MAINTENANCE_EVALUATED=$((MAINTENANCE_EVALUATED+1))
 fi
 ```
 
@@ -1418,7 +1993,7 @@ Check if the project's generated governance is stale vs the current compile sche
    - **Equal**: no note
    - **Higher than current**: note `governance.md compiled with schema v{n}, but this edikt only supports v{current}. Upgrade edikt globally first.`
 
-Do NOT auto-run `/edikt:gov:compile`. Surface the recommendation in the upgrade summary and let the user decide. Compile is potentially expensive and may have contradictions that need review.
+This check does not dispatch `/edikt:gov:compile`. The confirmed upgrade's final deterministic `gov compile --skip-verify` below refreshes the compiled surfaces, including `AGENTS.md` when configured; carry any failure into the summary.
 
 **Important**: Never enforce `compiled_by` or `compiled_at` equality with the current edikt version. Those fields are informational HTML comments only — they tell humans when/who produced the file, but do not drive any decision.
 
@@ -1431,48 +2006,297 @@ Do NOT auto-run `/edikt:gov:compile`. Surface the recommendation in the upgrade 
 The JSON schemas commands and the extractor resolve project-locally (`.edikt/schemas/*.schema.json`) are copies of the version's payload, not user content. Reconcile them against the payload's set — every `templates/schemas/*.schema.json` the installed version ships, which is the manifest for this surface — never against what the project happens to have:
 
 ```bash
-mkdir -p .edikt/schemas
-for src in "$EDIKT_TEMPLATES"/schemas/*.schema.json; do
+# edikt-test-block: payload-schema-maintenance
+case "${MAINTENANCE_MODE:-apply}" in
+  detect) : ;;
+  apply) [ "${UPGRADE_CONFIRMED:-no}" = yes ] || { echo 'schema maintenance not confirmed' >&2; exit 1; } ;;
+  *) echo 'invalid maintenance mode' >&2; exit 1 ;;
+esac
+[ -d "$EDIKT_TEMPLATES/schemas" ] && [ -r "$EDIKT_TEMPLATES/schemas" ] &&
+  [ -x "$EDIKT_TEMPLATES/schemas" ] || { echo 'payload schemas UNMEASURED: manifest directory unavailable' >&2; exit 1; }
+schema_count=0
+# Only allowlisted basenames cross the newline-delimited listing. Keep the
+# payload directory out of word splitting, even when it contains glob syntax.
+SCHEMA_NAMES="$(LC_ALL=C sh -c '
+  for src in "${1}"/*.schema.json; do
+    [ -e "$src" ] || [ -L "$src" ] || continue
+    name=${src##*/}
+    case "$name" in *[!A-Za-z0-9._-]*) echo "invalid payload schema basename" >&2; exit 1 ;; esac
+    printf "%s\n" "$name" || exit 1
+  done
+' sh "$EDIKT_TEMPLATES/schemas")" || { echo 'payload schemas UNMEASURED: could not list schemas' >&2; exit 1; }
+SCHEMA_EXPECTED="$(printf '%s\n' "$SCHEMA_NAMES" | awk 'NF {n++} END {print n+0}')"
+schema_ifs_set="${IFS+x}"
+schema_saved_ifs="${IFS-}"
+IFS='
+'
+for name in $(printf '%s\n' "$SCHEMA_NAMES"); do
+  src="$EDIKT_TEMPLATES/schemas/$name"
   [ -f "$src" ] || continue
-  dst=".edikt/schemas/$(basename "$src")"
+  schema_count=$((schema_count+1))
+  dst=".edikt/schemas/$name"
   if [ ! -f "$dst" ]; then
-    cp "$src" "$dst" && echo "  ✓ Schema           installed $(basename "$src")"
+    schema_action=installed
   elif ! cmp -s "$src" "$dst"; then
-    cp "$src" "$dst" && echo "  ✓ Schema           refreshed $(basename "$src") (project copy had drifted from the payload)"
+    schema_action=refreshed
+  else
+    continue
+  fi
+  if [ "${MAINTENANCE_MODE:-apply}" = detect ]; then
+    MAINTENANCE_PENDING=1
+    printf '%s\n' "  · Schema           will be $schema_action: $name"
+  else
+    mkdir -p .edikt/schemas || exit 1
+    cp "$src" "$dst" || exit 1
+    UPGRADE_CHANGED=1
+    printf '%s\n' "  ✓ Schema           $schema_action $name (reconciled against the payload)"
   fi
 done
+if [ "$schema_ifs_set" = x ]; then IFS="$schema_saved_ifs"; else unset IFS; fi
+[ "$schema_count" -eq "$SCHEMA_EXPECTED" ] || { printf 'payload schemas UNMEASURED: processed %s of %s listed schemas\n' "$schema_count" "$SCHEMA_EXPECTED" >&2; exit 1; }
+[ "$schema_count" -gt 0 ] || { echo 'payload schemas UNMEASURED: payload contains no schemas' >&2; exit 1; }
+if [ "${MAINTENANCE_MODE:-apply}" = detect ]; then
+  maintenance_record_evaluation payload-schema-maintenance || exit $?
+  MAINTENANCE_EVALUATED=$((MAINTENANCE_EVALUATED+1))
+fi
 ```
 
 A project copy that differs from the payload is refreshed, not kept: the old lazy `test -f || cp` bootstraps in the artifact commands never refreshed, so a stale copy outranked the payload for the extractor and doctor. Those bootstraps are gone; this step and `/edikt:init` are the only writers of `.edikt/schemas/`.
 
-#### Stale phasea plans
+### 6. Post-Upgrade — record the confirmed version, then gated work
 
-An unconsumed plan in `.edikt/state/phasea/` written by an older schema can never be verified or consumed once the binary that wrote it is gone — `phasea verify` refuses it by name, and nothing else ever removes it. Run:
+On the work path, enter after Step 4's affirmative confirmation and successful
+application of the selected Step 5 work. On the no-work path, enter only the
+read-only reports (including the wording report) and final result; skip the
+pin writer and deferred writes.
+
+#### Record the version
+
+Update `edikt_version` even if no other changes were applied. The following
+block is the only pin writer in this command. It refuses without confirmation;
+keep the original `PROJECT_VERSION` for the result comparison. If this fails,
+stop: no gated work may run and no completion may be reported.
 
 ```bash
-EDIKT_INVOKER=/edikt:upgrade edikt phasea prune-stale
+# edikt-test-block: confirmed-version-pin
+# Inputs: UPGRADE_CONFIRMED, INSTALLED_VERSION. Output: POST_PIN_READY.
+POST_PIN_READY=0
+[ "${UPGRADE_CONFIRMED:-no}" = yes ] || { echo "upgrade not confirmed — version left unchanged" >&2; exit 1; }
+printf '%s\n' "$INSTALLED_VERSION" | grep -qE '^[A-Za-z0-9][A-Za-z0-9._+-]*$' || { echo "invalid installed version" >&2; exit 1; }
+pin_tmp="$(mktemp .edikt/config.yaml.upgrade.XXXXXX)" || exit 1
+if ! awk -v version="$INSTALLED_VERSION" '
+  NR==FNR { if ($(0) ~ /^edikt_version:/) pinned=1; next }
+  FNR==1 { leading=1 }
+  /^edikt_version:/ { print "edikt_version: " version; next }
+  {
+    if (!pinned && leading && $(0) !~ /^#/) {
+      print "edikt_version: " version; leading=0; inserted=1
+    }
+    print
+  }
+  END { if (!pinned && !inserted) print "edikt_version: " version }
+' .edikt/config.yaml .edikt/config.yaml > "$pin_tmp"; then
+  rm -f "$pin_tmp"; exit 1
+fi
+if cmp -s .edikt/config.yaml "$pin_tmp"; then
+  rm -f "$pin_tmp"
+else
+  mv "$pin_tmp" .edikt/config.yaml || { rm -f "$pin_tmp"; exit 1; }
+  UPGRADE_CHANGED=1
+fi
+POST_PIN_READY=1
 ```
 
-Report each removed plan as printed (`removed stale plan <id> (schema v<old>, this binary writes v<new>)`), or `no stale plans found` when there is nothing to do. A consumed plan and a plan at the current schema are both left untouched by design — never report those as removed.
+#### Deferred wording report and migration cases
 
-### 6. Post-Upgrade
+Now resolve the saved Step 1.5b report. If that step handed off to
+`/edikt:migrate` instead, leave its hand-off in the summary; do not invent a v3
+report or dispatch any of its case actions. Run the wording report once only
+when v3 was checked and applied:
 
-After applying:
+```bash
+# edikt-test-block: post-pin-rule-check
+if [ -z "${EDIKT_BIN:-}" ]; then
+  if [ -x ".edikt/bin/edikt" ]; then EDIKT_BIN=".edikt/bin/edikt"
+  elif command -v edikt >/dev/null 2>&1; then EDIKT_BIN="edikt"
+  else EDIKT_BIN=""; fi
+fi
+# Inputs: POST_PIN_READY, V3_CHECKED. Output: UPGRADE_NOTES on an unreadable report.
+[ "${POST_PIN_READY:-0}" = 1 ] || { echo "version not recorded — gov check-rules still owed" >&2; exit 1; }
+if [ "${V3_CHECKED:-0}" = 1 ]; then
+  if EDIKT_INVOKER=/edikt:upgrade "$EDIKT_BIN" gov check-rules; then
+    :
+  else
+    UPGRADE_NOTES=1
+    echo 'Wording report still owed: /edikt:upgrade (gov check-rules); run again after repairing the error above.'
+  fi
+fi
+```
 
-1. Update `edikt_version` in `.edikt/config.yaml` to the installed version — even if no other changes were applied
-   - If a `edikt_version:` line exists, replace it
-   - If it doesn't exist (the project never pinned one), add it as the first non-comment line after any leading `#` comment block at the top of the file
-2. Check if linter configs exist and linter rules are outdated (template mtime > linter rule mtime):
+Show findings and the count line verbatim. Exit 0 means the report ran, even
+when it has advisory findings; exit 2 means no corpus could be read. Set
+`UPGRADE_NOTES=1` for findings; advisory work never blocks the rest of the
+upgrade. Read the report as text, never parse binary output for shell control.
+
+#### Case: clean
+
+Every anchor located exactly once; the rule has its id and needs no repair. Show
+that the preview ran and explain that clean rules are omitted from its report.
+No corrective command is needed.
+
+#### Case: quote-not-found
+
+An anchor no longer locates in the source. The rule was carried forward with its
+id and approvals and shows as a `rule-source-missing` doctor WARNING until its
+quote locates again; this warning alone never makes `gov compile --check` red.
+Show the carried rule, its quote, and the source sentence to the user first.
+After reading the sentence together, run the record's per-artifact compile:
+`/edikt:adr:compile <record-path>`, `/edikt:invariant:compile <record-path>`, or
+`/edikt:guideline:compile <record-path>` according to its kind (one command for
+that record). Re-extraction clears the warning when the quote locates again.
+
+#### Case: quote-ambiguous
+
+An anchor locates more than once. The rule was carried forward with its id and
+approvals and shows as a `rule-source-missing` doctor WARNING until its quote
+locates again; this warning alone never makes `gov compile --check` red.
+Show the repeated quote and its source matches, and read the intended sentence
+with the user first. A longer quote that uniquely locates the sentence is the fix;
+run the record's one per-artifact compile to re-extract it with that longer quote:
+`/edikt:adr:compile <record-path>`, `/edikt:invariant:compile <record-path>`, or
+`/edikt:guideline:compile <record-path>` according to its kind.
+
+#### Case: no-source-sentence
+
+This rule has a fallback excerpt or a preserved migration skeleton; the next
+compile re-extracts it. Show its current text and source record first, then run
+one per-artifact compile for its kind: `/edikt:adr:compile <record-path>`,
+`/edikt:invariant:compile <record-path>`, or `/edikt:guideline:compile <record-path>`.
+
+#### Case: rule-id-duplicate
+
+Two rules in a sidecar share an id. Show the duplicate id and affected rules
+first, then run `edikt gov compile` using the resolved binary:
+
+```bash
+# edikt-test-block: post-pin-duplicate-repair
+if [ -z "${EDIKT_BIN:-}" ]; then
+  if [ -x ".edikt/bin/edikt" ]; then EDIKT_BIN=".edikt/bin/edikt"
+  elif command -v edikt >/dev/null 2>&1; then EDIKT_BIN="edikt"
+  else EDIKT_BIN=""; fi
+fi
+[ "${POST_PIN_READY:-0}" = 1 ] || { echo "version not recorded — gov compile still owed" >&2; exit 1; }
+EDIKT_INVOKER=/edikt:upgrade "$EDIKT_BIN" gov compile --skip-verify
+```
+
+Show each printed `renumbered` line verbatim so the
+user can review which identity changed.
+
+#### Case: check-rules
+
+The report compares rule wording with its source: polarity, modal strength,
+unsupported absolute qualifiers, dropped scope markers, uncovered modal
+sentences, and a per-record count of directives without a rule sentence.
+Show the record, rule id, current wording and source quote before remediation.
+Fix findings one at a time with `/edikt:gov:reextract <id>`. This explicit
+retranslation keeps a paired rule's id; changed text drops and names its pins,
+while byte-identical text keeps them. Review the resulting diff and each dropped
+pin with the user before any owner approval. An unpaired `not-modal` rule stays;
+removal still needs the existing owner removal process and a stated reason.
+
+Any case action that is declined, deferred or fails stays in the final summary
+as **still owed**, with its record/id and exact slash command from the case
+above. Do not call it done merely because the version was recorded. Every
+per-artifact compile and re-extraction action is after this pin write, including
+its internal `phasea` and `util` calls; retain their own confirmation rules.
+
+#### Stale phasea plans
+
+Run after the pin was recorded, using the resolved binary. An unconsumed plan
+written by an older schema cannot be verified by this binary. Observe filesystem
+removals to track work; never parse the binary's printed report to decide.
+
+```bash
+# edikt-test-block: stale-plan-maintenance
+if [ -z "${EDIKT_BIN:-}" ]; then
+  if [ -x ".edikt/bin/edikt" ]; then EDIKT_BIN=".edikt/bin/edikt"
+  elif command -v edikt >/dev/null 2>&1; then EDIKT_BIN="edikt"
+  else EDIKT_BIN=""; fi
+fi
+case "${MAINTENANCE_MODE:-apply}" in
+  detect) : ;;
+  apply) [ "${POST_PIN_READY:-0}" = 1 ] || { echo "version not recorded — phasea prune-stale still owed" >&2; exit 1; } ;;
+  *) echo 'invalid maintenance mode' >&2; exit 1 ;;
+esac
+if [ -e .edikt/state/phasea ]; then
+  [ -d .edikt/state/phasea ] && [ -r .edikt/state/phasea ] &&
+    [ -x .edikt/state/phasea ] || { echo 'stale plans UNMEASURED: directory unavailable' >&2; exit 1; }
+fi
+# Keep unmatched globs local to Bash, including when invoked from zsh.
+edikt_upgrade_count_plans() {
+  bash -c '
+    shopt -s nullglob dotglob
+    count=0
+    for plan in .edikt/state/phasea/*.plan.json; do
+      [ ! -e "$plan" ] || count=$((count+1))
+    done
+    printf "%s\n" "$count"
+  '
+}
+plan_count_before=$(edikt_upgrade_count_plans) || { echo 'stale plans UNMEASURED: could not count plans' >&2; exit 1; }
+if [ "${MAINTENANCE_MODE:-apply}" = detect ]; then
+  if [ "$INSTALLED_VERSION" != "$PROJECT_VERSION" ]; then
+    # The version difference already requires confirmation. Do not invoke a
+    # gated verb at the old pin, including when it is below the floor.
+    MAINTENANCE_PENDING=1
+    echo '  · Stale plans      detection deferred until the confirmed version is recorded'
+  else
+    stale_plan_rc=0
+    EDIKT_INVOKER=/edikt:upgrade "$EDIKT_BIN" phasea prune-stale --dry-run || stale_plan_rc=$?
+    case "$stale_plan_rc" in
+      0) : ;;
+      10) MAINTENANCE_PENDING=1 ;;
+      *) printf '%s\n' "stale plans UNMEASURED: prune-stale --dry-run exited $stale_plan_rc; cleanup still owed" >&2; exit "$stale_plan_rc" ;;
+    esac
+  fi
+elif EDIKT_INVOKER=/edikt:upgrade "$EDIKT_BIN" phasea prune-stale; then
+  plan_count_after=$(edikt_upgrade_count_plans) || { echo 'stale plans UNMEASURED: could not count plans' >&2; exit 1; }
+  [ "$plan_count_before" -eq "$plan_count_after" ] || UPGRADE_CHANGED=1
+else
+  UPGRADE_FAILED=1
+  echo 'Stale-plan cleanup still owed: /edikt:upgrade (phasea prune-stale); run again after repairing the error above.'
+fi
+if [ "${MAINTENANCE_MODE:-apply}" = detect ]; then
+  maintenance_record_evaluation stale-plan-maintenance || exit $?
+  MAINTENANCE_EVALUATED=$((MAINTENANCE_EVALUATED+1))
+fi
+```
+
+Report each removal as printed, or `no stale plans found`. A consumed plan and
+a current-schema plan remain untouched. A failed cleanup is incomplete work,
+never an already-current result.
+
+On matching versions, detect mode calls `prune-stale --dry-run`, which uses the
+removal pass's own predicate without writing. Only exit 0 means no cleanup;
+10 means pending removals. Any other exit leaves the control UNMEASURED and
+fails the preview, so it cannot yield an already-current result. Never parse
+the printed report or infer schema currency from an unexecuted prune. On a
+version change, defer the gated call until the confirmed pin is recorded;
+the version difference already requires confirmation.
+
+#### Remaining post-upgrade reports
+
+1. Check if linter configs exist and linter rules are outdated (template mtime > linter rule mtime):
    ```
    Linter configs found. Run /edikt:sync to regenerate linter rules.
    ```
 
-4. **Project templates:** not reported here — `edikt doctor` names any missing template and its remedy. Leave the user in control: never auto-run `/edikt:init`.
+2. **Project templates:** not reported here — `edikt doctor` names any missing template and its remedy. Leave the user in control: never auto-run `/edikt:init`.
 
-5. **Report linked worktrees, do not touch them.** A linked git worktree (`.claude/worktrees/<name>/` or any other `git worktree` checkout of this repo) carries its own independent `.edikt/` state — its own sidecars, its own compiled governance, its own `edikt_version`. This upgrade only ever touches the current working tree. Detect worktrees and report what's found, without traversing into them:
+3. **Report linked worktrees, do not touch them.** A linked git worktree (`.claude/worktrees/<name>/` or any other `git worktree` checkout of this repo) carries its own independent `.edikt/` state — its own sidecars, its own compiled governance, its own `edikt_version`. This upgrade only ever touches the current working tree. Detect worktrees and report what's found, without traversing into them:
 
    ```bash
-   git worktree list --porcelain 2>/dev/null | awk '/^worktree /{print $2}' | tail -n +2
+   git worktree list --porcelain 2>/dev/null | awk '/^worktree /{print $(2)}' | tail -n +2
    ```
 
    For each linked worktree path found, check whether it has `.edikt/config.yaml` and read its `edikt_version` (same `readPinnedVersion`-style read as Step 0a, applied to `<worktree>/.edikt/config.yaml`). If present and older than the version just installed here, report:
@@ -1485,7 +2309,72 @@ After applying:
 
    Do not traverse into a worktree, do not run any migration or compile step there, and do not refuse to complete this upgrade because linked worktrees exist. Worktrees are a routine part of this project's workflow, not an edge case — silently ignoring them (no report) previously left a worktree's governance arbitrarily stale with nothing telling the person working there. Reporting and leaving the decision to the user, rather than reaching into a checkout this command was not invoked from, matches how `edikt doctor` handles the analogous dual-hook-registration case: detect, offer, never act unprompted outside the scope you were invoked in.
 
-6. Output results:
+#### Final governance compile — last upgrade operation
+
+After the version is recorded and all work and reports above finish, run this once on the confirmed work path, immediately before the final result. This is the last upgrade operation; Step 7 is a separate optional follow-on. The no-work path still skips deferred writes. Use the resolved binary and show its output verbatim, including any `renumbered` lines. This refreshes the compiled governance and `AGENTS.md` when Codex is configured. Do not treat an earlier duplicate-id repair as this final refresh.
+
+```bash
+# edikt-test-block: post-pin-final-compile
+if [ -z "${EDIKT_BIN:-}" ]; then
+  if [ -x ".edikt/bin/edikt" ]; then EDIKT_BIN=".edikt/bin/edikt"
+  elif command -v edikt >/dev/null 2>&1; then EDIKT_BIN="edikt"
+  else EDIKT_BIN=""; fi
+fi
+[ "${POST_PIN_READY:-0}" = 1 ] || { echo "version not recorded — gov compile still owed" >&2; exit 1; }
+if EDIKT_INVOKER=/edikt:upgrade "$EDIKT_BIN" gov compile --skip-verify; then
+  :
+else
+  FINAL_COMPILE_RC=$?
+  UPGRADE_FAILED=1
+  printf 'Final governance compile still owed (exit %s): EDIKT_INVOKER=/edikt:upgrade "%s" gov compile --skip-verify\n' "$FINAL_COMPILE_RC" "$EDIKT_BIN"
+fi
+```
+
+A non-zero compile means **UPGRADE INCOMPLETE**; list its printed command as **still owed** in the summary. Never report success over it or enter Step 7. Keep the in-progress marker cleanup on this error path too.
+
+#### Final result — the only already-current decision
+
+First finish every
+   Step 5 and Step 6 pass above (detect mode suffices for writes on the no-work
+   path), including the compile schema note, linter check and linked-worktree
+   report. A new maintenance pass must support the preview through its
+   `*-maintenance` tag, as well as applying after confirmation. Set
+   `UPGRADE_NOTES=1` for any schema/linter/worktree note or still-owed case.
+   Carry forward all results from earlier tool calls, then run:
+
+```bash
+# edikt-test-block: already-current-result
+# Inputs: original PROJECT_VERSION, INSTALLED_VERSION and the accumulated results.
+ALREADY_CURRENT=0
+NOOP_WITH_NOTES=0
+if [ "$INSTALLED_VERSION" = "$PROJECT_VERSION" ] &&
+   [ "$UPGRADE_CHANGED" = 0 ] && [ "$UPGRADE_NOTES" = 0 ] && [ "$UPGRADE_FAILED" = 0 ]; then
+  ALREADY_CURRENT=1
+  printf '%s\n' "✅ Already up to date (edikt $INSTALLED_VERSION) — nothing to upgrade."
+elif [ "$INSTALLED_VERSION" = "$PROJECT_VERSION" ] &&
+     [ "$UPGRADE_CHANGED" = 0 ] && [ "$UPGRADE_NOTES" = 1 ] && [ "$UPGRADE_FAILED" = 0 ]; then
+  NOOP_WITH_NOTES=1
+  echo 'No upgrade changes applied; notes require attention (exit status 0).'
+fi
+```
+
+On `ALREADY_CURRENT=1`, print the two saved extraction-contract reports as
+required by Step 1 and clean up the in-progress marker before stopping.
+
+On `NOOP_WITH_NOTES=1`, ask no question and do not print "Already up to date".
+List every accumulated advisory, hand-off, unmeasured-control note and still-owed
+case with its remedy, print the saved extraction-contract reports, clean up the
+in-progress marker and stop with exit status **0**; do not enter Step 7 or the
+changed-run templates below. For example:
+
+```
+No upgrade changes applied; notes require attention (exit status 0).
+  · {note or unmeasured control} — {exact remedy}
+{saved extraction-contract reports and any fixed fallback line}
+```
+
+Otherwise show the results below. If any pass failed, report **UPGRADE INCOMPLETE** and
+name every still-owed command; do not print **UPGRADE COMPLETE** or run Step 7.
 
 If only `edikt_version` was added (everything else was already current):
 ```
@@ -1553,6 +2442,7 @@ requiring them to already know its name — closing the discoverability gap
 that otherwise means a release's extraction-quality improvement reaches
 almost nobody. Nothing is dispatched in this step without an explicit yes.
 
+Repeat 0y in the same shell call to supply the resolved launcher.
 Run after Step 6's completion output, only if the upgrade itself succeeded
 (don't offer a follow-on when the run above failed or is incomplete):
 

@@ -14,8 +14,8 @@ Validate governance setup and report what's healthy, what's missing, and how to 
 |-------|------|------|
 | `.edikt/config.yaml` valid | ✅ | Parse error shown |
 | `{base}/project-context.md` exists | ✅ | Suggest `/edikt:init` |
-| `docs/architecture/decisions/` ADRs | ✅ count | Empty → suggest `/edikt:adr` |
-| `docs/architecture/invariants/` | ✅ count | — |
+| Configured decisions directory | ✅ count | Empty → suggest `/edikt:adr` |
+| Configured invariants directory | ✅ count | — |
 | `.claude/rules/` packs | ✅ count | Empty → suggest `/edikt:init` |
 | Rule pack freshness | ✅ current | Outdated → suggest `/edikt:gov:rules-update` |
 | CLAUDE.md edikt sentinel | ✅ | Missing → suggest `/edikt:init` |
@@ -27,7 +27,7 @@ Validate governance setup and report what's healthy, what's missing, and how to 
 | Active plans | ✅ count | None → suggest `/edikt:sdlc:plan` |
 | Auto-memory | ✅ age/size | Stale or near limit → suggest `/edikt:context` |
 | Agents installed | ✅ count | None → suggest `/edikt:init` |
-| Extensibility (template + rule overrides) | ✅ | Extension file configured but missing |
+| Extensibility (template + rule overrides) | ✅ | Extension file configured (not applied; extension files are not supported yet) |
 | Linter sync | ✅ | Config newer than rules → suggest `/edikt:gov:sync` |
 | edikt version | ✅ match | Project version differs from installed → suggest `/edikt:upgrade` |
 
@@ -58,8 +58,8 @@ SIDECAR HEALTH
   Schema failures:   0
   Empty directives:  1
 
-  ⚠ NEEDS REVIEW: ADR-007.md has no directives in its sidecar — confirm the
-    prose has no rules to extract, or run /edikt:adr:compile ADR-007.
+  ⚠ NEEDS REVIEW: ADR-NNN.md has no directives in its sidecar — confirm the
+    prose has no rules to extract, or run /edikt:adr:compile ADR-NNN.
 ```
 
 Hard-fail checks (1–4) exit 1. The empty-directives check is soft — exit 0 with a warning summary. Resolve via:
@@ -71,7 +71,20 @@ Hard-fail checks (1–4) exit 1. The empty-directives check is soft — exit 0 w
 
 Every remedy above and in the Delivery Gaps finding ("accepted artifact(s) have no sidecar") that names a compile command (MISSING, PATH MISMATCH, empty directives, anchor drift) runs the installed extraction contract, `edikt doctor --contract-state` prints that contract's state, and a sidecar written under a contract that is not validated must be reviewed against the prose before it is relied on; when the contract is not validated, the MISSING finding, the Delivery Gaps finding and the note that skips the prohibition check for a record with no sidecar each print that same state as a `contract: …` line directly under the remedy, and when it is validated they print nothing extra.
 
-### PRD/SPEC artifact health (v0.6.0)
+### Stable rule identity and source checks
+
+For schema-3 governance sidecars, doctor reports:
+
+| Diagnostic | Severity and remedy |
+|---|---|
+| `rule-source-missing` | **Warning** for an unresolved carried rule or a source quote found twice or more. Review the source, choose a unique quote, and run the record's per-artifact compile. The warning alone does not make `gov compile --check` fail. |
+| `rule-id-duplicate` | **Failure** when entries share a rule id. Run `edikt gov compile --skip-verify`, review the printed `renumbered` lines and sidecar diff, then rerun doctor. |
+| `rule-id-counter-low` | **Failure** when the next sequence value would reuse an identity; the same compile repairs the counters. |
+
+A non-carried quote found nowhere is stale rather than merely ambiguous: it makes
+`gov compile --check` exit 1. See [source review and identity repair](/commands/gov/compile#per-record-source-review).
+
+## PRD/SPEC artifact health (v0.6.0)
 
 Doctor runs four checks against every PRD sidecar and every SPEC sidecar:
 
@@ -89,8 +102,8 @@ PRD/SPEC ARTIFACT HEALTH
   Sidecar drift: 1
   Broken refs: 1
 
-  ⚠ PRD-005: .md edited since last sync (2026-04-12). Re-author with /edikt:sdlc:prd PRD-005.
-  ⚠ PRD-007: protection INV-042 references non-existent invariant.
+  ⚠ PRD-NNN: .md edited since last sync (2026-04-12). Re-author with /edikt:sdlc:prd PRD-NNN.
+  ⚠ PRD-NNN: protection INV-NNN references non-existent invariant.
 ```
 
 v1 PRDs (no sidecar) are silently skipped — the checks need the structured sidecar.
@@ -149,7 +162,7 @@ There's no routing table in the current render (`compile_schema_version: 3`) —
 
 ```text
        surfaces (from the render manifest): .claude/rules/governance.md, .claude/rules/governance/architecture.md, ...
-[FAIL] Missing source for routed directive: ADR-012 expected at docs/architecture/decisions/ADR-012-*.md
+[FAIL] Missing source for routed directive: ADR-NNN expected at <decisions-dir>/ADR-NNN-*.md
 ```
 
 A surface the manifest lists but that can't be read on disk is reported separately as an error — a broken contract, not an absent one:
@@ -162,16 +175,19 @@ A surface the manifest lists but that can't be read on disk is reported separate
 
 If every cited ID resolves, doctor reports `[ok] Routed sources — N of N resolve`. Any missing source or unreadable surface exits doctor non-zero. This catches governance drift after a file rename, move, or accidental deletion — and, since it's driven by the manifest rather than a directory walk, it also catches a manifest that still points at a surface no longer on disk.
 
-### Other new 0.7.0 checks
+### Other standing checks
 
-Four more standing checks, added alongside the routed-sources check above:
+Five more standing checks, alongside the routed-sources check above:
 
 | Check | What it catches |
 |-------|----------------|
 | **Orphan surfaces** | A rendered surface (topic file, skill package) that fell outside manifest tracking — existed before manifest tracking started, or the manifest was reset/lost between compiles — and so is invisible to `gov compile`'s own manifest-diff cleanup. Backstop for a surface that should have been removed but wasn't. |
 | **Pending topic descriptions** | A topic whose description was never explicitly approved. Render substitutes an honest "no approved topic description yet" placeholder rather than inventing one; this check surfaces every topic still in that pending state so it doesn't go unnoticed indefinitely. |
 | **Shadow ambient core / unreachable topics** | Two topic-scope integrity problems, both authored-source issues (missing `paths:` globs), not compile bugs: a topic where one contributing sidecar declares no `paths:` unscopes the *whole* topic to `paths: "**"` (defeating the point of scoping it at all — "shadow ambient core"); a topic whose every sidecar is undeclared retires to skill-package-only, reachable only via an explicit trigger match ("unreachable topic"). Previously visible only as a one-shot line in the compile summary — this check makes it standing and repeatable. |
+| **Route health** | A `paths:` glob that matches no file in the project, and an active record that no surface delivers (not the ambient core, a topic file or a skill package) — both compile cleanly and deliver nothing. Each dead glob is reported with the record it belongs to; output is capped, with a count of the rest. Retired and proposed records are never reported, a project that scopes no paths reports nothing and says so, and with no compiled governance (or an unreadable manifest) the check says it was not run and why. |
 | **Hook-path resolution** | Verifies every hook command registered in `settings.json` actually resolves to a file on disk. Claude Code doesn't expand env vars in `command:` strings, so an unsubstituted `${EDIKT_HOOK_DIR}` placeholder silently fails every hook it appears in; a `$HOME`-form path (the global-mode shape) is legitimate but only if the resulting path actually exists. |
+
+- **Over-broad path globs** — reports each active record’s glob matching at least 20% of git-tracked files, with its record and integer percentage; exempts a topic whose union of globs has only one entry. If tracked files cannot be measured, it says the check was not run.
 
 ### Decision graph validation
 
@@ -192,8 +208,8 @@ Doctor also validates the consistency of the governance graph:
 For each spec directory, doctor checks all artifacts (data models, contracts, migrations, fixtures) for `status: draft`. If an artifact has been in draft for more than 7 days (by file modification time), doctor flags it:
 
 ```text
-[!!] SPEC-005/data-model.mmd has been draft for 12 days — review and accept, or remove
-[!!] SPEC-005/contracts/api.yaml has been draft for 12 days — review and accept, or remove
+[!!] SPEC-NNN/data-model.mmd has been draft for 12 days — review and accept, or remove
+[!!] SPEC-NNN/contracts/api.yaml has been draft for 12 days — review and accept, or remove
 ```
 
 Doctor parses status from both YAML frontmatter (`status: draft`) and comment headers (`status=draft` in `%%`, `#`, `--`, or `<!-- -->` format).
@@ -206,8 +222,8 @@ Doctor parses status from both YAML frontmatter (`status: draft`) and comment he
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 
  [ok]   .edikt/config.yaml valid
- [ok]   docs/project-context.md exists
- [ok]   docs/architecture/decisions/ — 4 ADRs
+ [ok]   <project-context-file> exists
+ [ok]   <decisions-dir>/ — 4 ADRs
  [ok]   .claude/rules/ — 3 packs installed
  [!!]   go.md outdated (installed: 1.0, available: 1.2) — run /edikt:gov:rules-update
  [ok]   CLAUDE.md has edikt sentinel

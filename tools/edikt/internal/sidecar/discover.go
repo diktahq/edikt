@@ -6,7 +6,6 @@ import (
 	"regexp"
 	"sort"
 	"strings"
-
 )
 
 // Pair couples a parent .md with its co-located .edikt.yaml.
@@ -81,13 +80,18 @@ var supersededStatusRe = regexp.MustCompile(`(?mi)^\*\*Status:\*\*\s+(Superseded
 // the file is inspected to bound the scan. Read errors map to "not skipped"
 // so a corrupted .md still flows through the normal load path.
 func isSkipListed(path string) (bool, string) {
-	base := strings.ToLower(filepath.Base(path))
-	if base == "readme.md" {
-		return true, "README files in artifact directories are documentation, not governance"
-	}
 	data, err := os.ReadFile(path)
 	if err != nil {
-		return false, ""
+		return IsSkipListedBytes(path, nil)
+	}
+	return IsSkipListedBytes(path, data)
+}
+
+// IsSkipListedBytes applies the discovery skip rules to immutable file content.
+func IsSkipListedBytes(path string, data []byte) (bool, string) {
+	base := strings.ToLower(filepath.Base(path))
+	if base == "readme.md" || base == "template.md" {
+		return true, "README and TEMPLATE files in artifact directories are documentation, not governance"
 	}
 	head := data
 	if len(head) > 4096 {
@@ -168,6 +172,9 @@ func parseFrontmatterMigrationSkip(front string) (string, bool) {
 func parseFrontmatterRetiredStatus(front string) (string, bool) {
 	for _, line := range strings.Split(front, "\n") {
 		line = strings.TrimSpace(line)
+		if strings.HasPrefix(line, "superseded_by:") && strings.Trim(strings.TrimSpace(strings.TrimPrefix(line, "superseded_by:")), `"' `) != "" {
+			return "frontmatter superseded_by: — directives no longer authoritative", true
+		}
 		if !strings.HasPrefix(line, "status:") {
 			continue
 		}
@@ -255,7 +262,7 @@ func Discover(projectRoot string, dirs []string) ([]Pair, error) {
 			p := Pair{
 				ParentPath:  parentPath,
 				SidecarPath: sidecarPath,
-				ArtifactID:  artifactIDFromName(name),
+				ArtifactID:  ArtifactIDFromName(name),
 				Kind:        kind,
 			}
 			if skip, reason := isSkipListed(parentPath); skip {
@@ -337,7 +344,7 @@ func HasAnyGovernanceMarkdown(projectRoot string, dirs []string) bool {
 	return false
 }
 
-// artifactIDFromName extracts the artifact id from a filename.
+// ArtifactIDFromName extracts the artifact id from a filename.
 //
 // SR-005 (SPEC-018). The previous rule consumed only DIGITS after the 4-char
 // prefix, so any id that was not exactly PREFIX-NNN was truncated at the first
@@ -359,7 +366,7 @@ func HasAnyGovernanceMarkdown(projectRoot string, dirs []string) bool {
 // A GL id keeps the whole basename, which is why this branch is entered only
 // for ADR- and INV-: GL-002-verify-coverage IS the id, slug included, and the
 // fallthrough already returns it whole.
-func artifactIDFromName(name string) string {
+func ArtifactIDFromName(name string) string {
 	base := strings.TrimSuffix(name, ".md")
 	if !strings.HasPrefix(base, "ADR-") && !strings.HasPrefix(base, "INV-") {
 		return base

@@ -67,11 +67,15 @@ func TestPlan_ProposedADRStillRefusedOutsideBootstrap(t *testing.T) {
 		status      string
 		bootstrap   bool
 		withSidecar bool
+		artifacts   bool
 	}{
 		{name: "proposed without --bootstrap", status: "proposed"},
 		{name: "proposed with a sidecar already on disk", status: "proposed", bootstrap: true, withSidecar: true},
 		{name: "rejected with --bootstrap", status: "rejected", bootstrap: true},
 		{name: "superseded with --bootstrap", status: "superseded", bootstrap: true},
+		{name: "proposed with a sidecar in --artifacts", status: "proposed", withSidecar: true, artifacts: true},
+		{name: "rejected in --artifacts", status: "rejected", artifacts: true},
+		{name: "superseded in --artifacts", status: "superseded", artifacts: true},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -83,7 +87,12 @@ func TestPlan_ProposedADRStillRefusedOutsideBootstrap(t *testing.T) {
 				writeSidecarFile(t, strings.TrimSuffix(adr, ".md")+".edikt.yaml",
 					&sidecar.Sidecar{SchemaVersion: 2, Topic: "testing", Path: "docs/architecture/decisions/ADR-012-test.md"})
 			}
-			out, err := Plan(PlanOptions{ProjectRoot: root, Artifact: adr, Bootstrap: c.bootstrap})
+			opts := PlanOptions{ProjectRoot: root, Artifact: adr, Bootstrap: c.bootstrap}
+			if c.artifacts {
+				opts.Artifact = ""
+				opts.Artifacts = []string{adr}
+			}
+			out, err := Plan(opts)
 			if err != nil && out == nil {
 				t.Fatalf("Plan(): %v", err)
 			}
@@ -92,6 +101,9 @@ func TestPlan_ProposedADRStillRefusedOutsideBootstrap(t *testing.T) {
 			}
 			if !strings.Contains(out.Message, "excluded from the compiled corpus") {
 				t.Errorf("refusal does not name the status exclusion: %s", out.Message)
+			}
+			if rec := lastJournalRecord(t, root); rec.Cause != "artifact-status-excluded" {
+				t.Errorf("journal cause = %q, want artifact-status-excluded", rec.Cause)
 			}
 		})
 	}

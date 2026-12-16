@@ -6,6 +6,7 @@ export default withMermaid(defineConfig({
   description: 'The governance layer for agentic engineering — govern the full cycle from requirements through execution to verification.',
   base: '/',
   cleanUrls: true,
+  srcExclude: ['guides/v0.*-upgrade.md'],
 
   rewrites: {
     'commands/compile': 'commands/gov/compile',
@@ -57,6 +58,9 @@ export default withMermaid(defineConfig({
         items: [
           { text: 'What is edikt?', link: '/what-is-edikt' },
           { text: 'Getting Started', link: '/getting-started' },
+          { text: 'Codex setup', link: '/what-is-edikt#codex-support' },
+          { text: 'Upgrade to v1.0', link: '/guides/upgrading' },
+          { text: 'Changelog', link: '/changelog' },
         ],
       },
       {
@@ -114,10 +118,6 @@ export default withMermaid(defineConfig({
           { text: 'Specialist Agents', link: '/guides/specialist-agents' },
           { text: 'Security', link: '/guides/security' },
           { text: 'CI/CD Governance', link: '/guides/ci' },
-          { text: 'Keeping Up to Date', link: '/guides/upgrading' },
-          { text: 'Upgrading to v0.9.0', link: '/guides/v0.9.0-upgrade' },
-          { text: 'Upgrading to v0.8.0', link: '/guides/v0.8.0-upgrade' },
-          { text: 'Upgrading to v0.7.0', link: '/guides/v0.7.0-upgrade' },
           { text: 'Sidecar Migration', link: '/guides/sidecar-migration' },
           { text: 'The PRD Format', link: '/guides/prd-v2' },
           { text: 'Configuring Evaluator Gates', link: '/guides/evaluator-gates' },
@@ -209,8 +209,8 @@ export default withMermaid(defineConfig({
             items: [
               { text: 'edikt verify', link: '/commands/verify' },
               { text: 'edikt gov verify-diff', link: '/commands/gov/verify-diff' },
-              { text: 'edikt migrate sidecars', link: '/commands/migrate' },
-              { text: 'edikt migrate to-v2', link: '/commands/migrate#edikt-migrate-to-v2' },
+              { text: 'edikt migrate lift', link: '/commands/migrate' },
+              { text: 'edikt migrate to-v3', link: '/commands/migrate#edikt-migrate-to-v3' },
               { text: 'sidecar:approve', link: '/commands/sidecar/approve' },
             ],
           },

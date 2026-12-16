@@ -1,0 +1,187 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edikt.dev/schemas/phasea-dispatch-plan/v4.json",
+  "$comment": "edikt:artifact type=contract status=draft. Machine-readable dispatch-plan contract.",
+  "title": "edikt phasea dispatch plan",
+  "description": "Deterministic dispatch plan emitted by edikt phasea plan. The tier-1 caller dispatches exactly one extractor per item, then restores and verifies the output.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "plan_id",
+    "created_from",
+    "budget",
+    "items"
+  ],
+  "properties": {
+    "schema_version": {
+      "type": "integer",
+      "const": 4,
+      "description": "Contract version 4 adds optional per-item retranslate. Older plan versions are refused with the schema gap named and removed by edikt upgrade when unconsumed."
+    },
+    "plan_id": {
+      "type": "string",
+      "pattern": "^pap-[0-9a-f]{12}$",
+      "description": "Content-derived identifier: pap- followed by the first 12 hex characters of sha256(created_from.corpus_hash + created_from.config_hash). Identical corpus and config state, including retranslate mode and terminal predecessors, produces identical plan bytes."
+    },
+    "created_from": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "corpus_hash",
+        "config_hash"
+      ],
+      "description": "The two inputs plan_id is derived from, recorded so a reader (or a determinism test) can verify the derivation without recomputing the underlying work-list.",
+      "properties": {
+        "corpus_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "sha256 hex digest of the newline-joined lines \"<item_id> <reason> <artifact_sha256> <sidecar_sha256>\" for every item this plan would include — i.e. the stale-sidecar work-list as Phase A computes it, before any dispatch — sorted by item_id, byte order, so the digest does not depend on filesystem traversal order. <sidecar_sha256> is the sha256 hex of the item's pre-dispatch sidecar bytes (the bytes its pin captures), or \"-\" when no sidecar exists: without it a re-request of an unchanged artifact re-derived a consumed or FAILED plan's id and overwrote that closed plan (#11). When the derived id names a terminal plan and the extraction was requested, one \"supersedes <plan_id>\" line per terminal plan follows the item lines, in chain order, and the id is derived again — so a stable extractor that returns the sidecar to the bytes the last plan pinned still gets a fresh, deterministic id. A retranslate item appends \" retranslate\" to its item line before hashing, so an ordinary plan and a retranslation plan never share an id."
+        },
+        "config_hash": {
+          "type": "string",
+          "pattern": "^[0-9a-f]{64}$",
+          "description": "SHA-256 of the newline-joined ceiling, force_ceiling, max_attempts_per_item, prompt_version and contract_digest. Changes to any input change the plan id."
+        }
+      }
+    },
+    "budget": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "items",
+        "ceiling",
+        "force_ceiling",
+        "applied_ceiling",
+        "max_concurrency"
+      ],
+      "description": "The dispatch budget this plan was checked against (AC-018-1). budget.items MUST equal the length of the items array — enforced by the emitting code, not by this schema (JSON Schema draft 2020-12 has no built-in cross-field arithmetic equality check).",
+      "properties": {
+        "items": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Number of items in this plan. Equal to items.length by construction; a plan is refused rather than emitted when there is nothing to dispatch, so this is never 0 for a plan that was actually written to disk."
+        },
+        "ceiling": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The phasea.ceiling value (config, default 50) in effect when this plan was computed. Recorded so a reader can tell, after the fact, whether a later config change would have changed the refuse/emit outcome. Always recorded, whether or not this is the ceiling `applied_ceiling` names as the one actually checked."
+        },
+        "force_ceiling": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "The phasea.force_ceiling value (config, default 200) in effect when this plan was computed — the higher budget `phasea plan --force` is checked against instead of `ceiling`. Always recorded, symmetrically with `ceiling`, whether or not this plan was a forced run, so a reader can see both budgets a plan of this corpus/config state could have been checked against."
+        },
+        "applied_ceiling": {
+          "type": "string",
+          "enum": [
+            "ceiling",
+            "force_ceiling"
+          ],
+          "description": "Discriminates which of `ceiling`/`force_ceiling` this plan's item count was actually checked against to produce the refuse/emit decision — \"ceiling\" for the default automatic path, \"force_ceiling\" for a `--force` run. Both budget figures are always present in this object; this field says which one governed. Without this discriminator the plan file records a ceiling it may not have been checked against, and a plan computed under `--force` is indistinguishable from one computed under the default path."
+        },
+        "max_concurrency": {
+          "type": "integer",
+          "minimum": 1,
+          "description": "Maximum extractor subagents in flight at once, from phasea.max_concurrency in project config. Written by the binary and read by the tier-1 dispatcher."
+        }
+      }
+    },
+    "items": {
+      "type": "array",
+      "minItems": 1,
+      "description": "One entry per stale or missing sidecar this plan dispatches. The tier-1 skill fans out exactly one sidecar-extractor subagent per entry, in the order listed or in parallel — order is not semantically significant, concurrency is a tier-1 implementation choice — but the subagent's task prompt is composed ONLY from that entry's own fields (no add/drop/merge/retry/reword). items MUST be serialized in ascending item_id byte order — the same ordering used for corpus_hash's input — so the plan file is byte-identical across runs (SAC-002); dispatch/concurrency order remains a tier-1 choice and is not implied by array order.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "item_id",
+          "artifact_path",
+          "artifact_sha256",
+          "reason",
+          "agent",
+          "prompt_version",
+          "contract_digest",
+          "expected_output"
+        ],
+        "properties": {
+          "item_id": {
+            "type": "string",
+            "pattern": "^[A-Za-z][A-Za-z0-9_-]{0,80}$",
+            "description": "The artifact id this item resyncs, e.g. an ADR, invariant, or guideline slug. Same shape idvalidate.ArtifactID already enforces at the dispatch boundary."
+          },
+          "artifact_path": {
+            "type": "string",
+            "minLength": 1,
+            "description": "Path (relative to the project root) of the parent .md artifact this item's sidecar is extracted from — the file the sidecar-extractor subagent reads."
+          },
+          "artifact_sha256": {
+            "type": "string",
+            "pattern": "^[0-9a-f]{64}$",
+            "description": "sha256 hex digest of artifact_path's bytes at plan time — the pinned input. `edikt phasea verify` recomputes this hash at verify time and compares; a mismatch means the artifact changed between planning and dispatch and fails the item as parent-hash-mismatch, never a silent extraction against a version that no longer exists."
+          },
+          "reason": {
+            "type": "string",
+            "enum": [
+              "missing",
+              "stale-quote-drift",
+              "stale-migration-preserved",
+              "requested"
+            ],
+            "description": "The existing stale detector reason, or requested for an explicit artifact re-extraction. A contract change alone is never treated as implicit anchor staleness."
+          },
+          "agent": {
+            "type": "string",
+            "const": "sidecar-extractor",
+            "description": "The locked subagent type the tier-1 skill dispatches for this item. Always this one value — present explicitly (rather than left implicit) so the plan file is a complete, self-describing record of what tier-1 is committed to running, per item."
+          },
+          "prompt_version": {
+            "type": "string",
+            "pattern": "^v[0-9]+$",
+            "description": "Extractor prompt contract resolved from the installed agent definition, in vN form. Planning refuses an unknown version rather than emitting an unpinned contract."
+          },
+          "contract_digest": {
+            "type": "string",
+            "pattern": "^([0-9a-f]{64}|unrecorded)$",
+            "description": "Hex SHA-256 of the resolved extractor agent definition's exact bytes at plan time — the same file prompt_version was read from. Distinguishes two plans sharing a prompt_version but not a body, such as a prompt patched and then reverted. `unrecorded` only when a read races a concurrent edit between the prompt_version and contract_digest resolutions on the same file; not an expected steady-state value, since prompt_version resolving successfully already means the file was read."
+          },
+          "expected_output": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": [
+              "path",
+              "schema",
+              "verify_parent_sha256"
+            ],
+            "description": "What `edikt phasea verify` checks this item's dispatch against.",
+            "properties": {
+              "path": {
+                "type": "string",
+                "minLength": 1,
+                "description": "Path (relative to the project root) the sidecar-extractor subagent is expected to write — the co-located <artifact>.edikt.yaml sidecar."
+              },
+              "schema": {
+                "type": "string",
+                "const": "gov-sidecar.v2",
+                "description": "The schema the written sidecar must validate against (templates/schemas/gov-sidecar.v2.schema.json)."
+              },
+              "verify_parent_sha256": {
+                "type": "boolean",
+                "const": true,
+                "description": "Documents that this item's verify includes the parent-hash-mismatch check (recomputing artifact_path's sha256 at verify time and comparing to this item's pinned artifact_sha256) as part of proving the extractor read the planned version. This is a VERIFY-TIME check performed by phasea verify against the artifact file on disk — it does NOT require a new field written into the gov-sidecar.v2 YAML itself, which stays additionalProperties:false with no parent-hash key (SP-003: only the dispatch mechanism changes, the sidecar shape does not). Always true; carried as an explicit field rather than left implicit so the plan file states its own verification contract per item."
+              }
+            }
+          },
+          "retranslate": {
+            "type": "boolean",
+            "description": "When true, restore replaces paired current rule wording under the same id; pins survive only when text is byte-identical. Pairing uses located character spans and must be one to one."
+          },
+          "bootstrap_no_pin": {
+            "type": "boolean",
+            "description": "Existing explicit bootstrap declaration: no prior sidecar existed, so no pins were captured."
+          }
+        }
+      }
+    }
+  }
+}

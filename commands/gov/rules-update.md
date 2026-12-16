@@ -65,17 +65,15 @@ For each `.claude/rules/*.md` file:
 
 1. Read the installed file's YAML frontmatter to get `version:`
 2. Check for `<!-- edikt:generated -->` marker
-3. Check if a project override exists at `.edikt/rules/{name}.md` — if yes, this pack is overridden (skip)
-4. Check if the config has an `extend:` for this pack under `rules.{name}.extend` — note for later
-5. Look up the pack name (filename without `.md`) in the registry
-6. Categorize:
-   - **Overridden:** `.edikt/rules/{name}.md` exists (project owns this pack — skip)
+3. Check if a project override exists, with the same precedence and notices as the rule-install step in `commands/init.md` (`.edikt/rules/{name}.md`, then the legacy `.edikt/templates/{name}.md` with its move notice) — if yes, this pack is overridden (skip)
+4. Look up the pack name (filename without `.md`) in the registry
+5. Categorize:
+   - **Overridden:** `.edikt/rules/{name}.md` or the legacy `.edikt/templates/{name}.md` exists (project owns this pack — skip)
    - **Outdated:** installed version < registry version
    - **Up to date:** installed version == registry version
    - **Manually edited:** no `edikt:generated` marker (skip by default)
    - **No version:** file has no `version:` frontmatter (predates versioning)
    - **Custom:** pack name not in registry (user-created, skip)
-   - **Extended:** config has `extend:` — base pack updates normally, extension file is untouched
 
 ### 4. Display Summary
 
@@ -158,7 +156,7 @@ Update options:
 For each pack to update:
 1. Read the current installed file
 2. Read the new template
-3. Replace the installed file with the new template content
+3. Replace the installed file with the new template content. A configured `rules.{name}.extend` file is not applied (extension files are not supported yet): when it is set for a pack being replaced (block or flow style), print one line: `⚠ {name}: rules.{name}.extend ({file}) is not applied in this version — copy the pack into .edikt/rules/{name}.md and add the rules there`
 
 **Manually edited files** (no `edikt:generated` marker) are always skipped unless the user explicitly asks to include them:
 

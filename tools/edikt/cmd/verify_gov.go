@@ -146,8 +146,16 @@ func runGovVerifies(sc *sidecar.Sidecar, projectRoot string) []verify.Result {
 	}
 
 	// Prohibitions.
+	suppressedProhibitions := make(map[string]struct{}, len(sc.SuppressedProhibitions))
+	for _, text := range sc.SuppressedProhibitions {
+		suppressedProhibitions[text] = struct{}{}
+	}
 	for i, p := range sc.Prohibitions {
 		id := fmt.Sprintf("prohibition[%d]", i)
+		if _, isSuppressed := suppressedProhibitions[p.Text]; isSuppressed {
+			results = append(results, verify.Result{ID: id, Statement: p.Text, Status: verify.StatusSkippedSuppressed})
+			continue
+		}
 		results = append(results, verify.RunOne(id, p.Text, p.Verify, opts))
 	}
 
@@ -175,6 +183,8 @@ func emitItemProgress(w io.Writer, r verify.Result) {
 		mark = "x"
 	case verify.StatusTimeout:
 		mark = "T"
+	case verify.StatusUnmeasured, verify.StatusUnmeasuredNoCommand, verify.StatusUnmeasuredNoTests:
+		mark = "U"
 	case verify.StatusSkippedOperational, verify.StatusSkippedInformational, verify.StatusSkippedSuppressed:
 		mark = "~"
 	}

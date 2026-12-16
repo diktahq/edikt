@@ -69,6 +69,7 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
+	"errors"
 	"fmt"
 	"io"
 	"os"
@@ -272,6 +273,14 @@ func Restore(opts RestoreOptions) (*RestoreOutcome, error) {
 	restoreOne := func(item PlanItem) error {
 		artifactPath := underRoot(root, item.ArtifactPath)
 		sidecarPath := underRoot(root, item.ExpectedOutput.Path)
+		if priorTerminal[item.ItemID] {
+			if priorRestore != nil {
+				if at, ok := priorRestore.OutputsWrittenAt[item.ItemID]; ok {
+					out.OutputsWrittenAt[item.ItemID] = at
+				}
+			}
+			return nil
+		}
 
 		st, err := os.Stat(sidecarPath)
 		if err != nil {
@@ -339,7 +348,26 @@ func Restore(opts RestoreOptions) (*RestoreOutcome, error) {
 			}
 		}()
 
-		if gerr := contentGate(root, sidecarPath, artifactPath); gerr != nil {
+		// A re-run in the same round sees restore's output, including owner
+		// approvals. It is not a fresh extractor draft and must not be gated
+		// or minted again.
+		if sameRound && priorRestore.RestoredDigests[item.ItemID] != "" &&
+			priorRestore.RestoredDigests[item.ItemID] == fileSHA256OrEmpty(sidecarPath) {
+			return nil
+		}
+
+		snap := PinSnapshotPath(root, planID, item.ItemID)
+		before, loadErr := sidecar.Load(snap)
+		merge := before != nil && before.SchemaVersion == sidecar.SchemaVersionV3
+		var schemaErr error
+		if errors.Is(loadErr, os.ErrNotExist) {
+			version, verr := firstExtractionVersion(root, plan)
+			if verr != nil {
+				schemaErr = fmt.Errorf("cannot determine first extraction schema: %w", verr)
+			}
+			merge = version == sidecar.SchemaVersionV3
+		}
+		rejectDraft := func(gerr error) error {
 			final = false
 			delete(out.RestoredDigests, item.ItemID)
 			qpath, qerr := quarantineSidecar(root, planID, item.ItemID, sidecarPath)
@@ -359,8 +387,16 @@ func Restore(opts RestoreOptions) (*RestoreOutcome, error) {
 					"remain at %s", item.ItemID, gerr, relPath(root, qpath), relPath(root, PinSnapshotPath(root, planID, item.ItemID))))
 			return fmt.Errorf("%s: content gate failed: %v", item.ItemID, gerr)
 		}
+		if schemaErr != nil {
+			return rejectDraft(schemaErr)
+		}
+		if err := projectLiftedLists(before); err != nil {
+			return rejectDraft(err)
+		}
+		if gerr := contentGate(root, sidecarPath, artifactPath, merge); gerr != nil {
+			return rejectDraft(gerr)
+		}
 
-		snap := PinSnapshotPath(root, planID, item.ItemID)
 		if _, err := os.Stat(snap); err != nil {
 			// No snapshot means no prior sidecar existed — the "missing"
 			// reason's ordinary bootstrap case, with genuinely nothing pinned
@@ -380,12 +416,17 @@ func Restore(opts RestoreOptions) (*RestoreOutcome, error) {
 			if stripped {
 				out.PathsDropped = append(out.PathsDropped, item.ItemID)
 			}
+			if merge && serr == nil {
+				_, serr = restoreRuleMerge(root, item, nil, sidecarPath, artifactPath, &notes)
+				if serr != nil {
+					return rejectDraft(serr)
+				}
+			}
 			if stErr := stampBody(sidecarPath, artifactPath, item.ItemID, &notes); serr == nil {
 				serr = stErr
 			}
 			return serr
 		}
-		before, loadErr := sidecar.Load(snap)
 		if loadErr != nil {
 			// The snapshot exists but will not parse. That is NOT the same
 			// claim as "nothing was pinned": there might have been anything
@@ -396,7 +437,16 @@ func Restore(opts RestoreOptions) (*RestoreOutcome, error) {
 
 		var itemErr error
 
-		res, rerr := pinpreserve.PreservePinned(item.ItemID, before, loadErr, sidecarPath)
+		var res *pinpreserve.PreserveResult
+		var rerr error
+		if merge {
+			res, rerr = restoreRuleMerge(root, item, before, sidecarPath, artifactPath, &notes)
+			if rerr != nil {
+				return rejectDraft(rerr)
+			}
+		} else {
+			res, rerr = pinpreserve.PreservePinned(item.ItemID, before, loadErr, sidecarPath)
+		}
 		if rerr != nil {
 			itemErr = rerr
 			notes = append(notes, fmt.Sprintf("%s: pin restore failed: %v", item.ItemID, rerr))
@@ -471,6 +521,9 @@ func Restore(opts RestoreOptions) (*RestoreOutcome, error) {
 
 	for _, item := range plan.Items {
 		itemErr := restoreOne(item)
+		if itemErr == nil {
+			reportUnmergedCoverage(root, item, &notes)
+		}
 		if opts.OnItemRestored != nil {
 			opts.OnItemRestored(item, itemErr)
 		}

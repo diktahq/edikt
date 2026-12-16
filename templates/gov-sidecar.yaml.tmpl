@@ -27,7 +27,8 @@ signals: []
 
 # Auto-extracted directives. Each carries a verbatim source_excerpt
 # anchored to the parent .md (line_start, line_end, quote).
-# Re-extracted on every /edikt:<artifact>:compile run.
+# Each rule carries an id; rules whose quoted sentences remain are carried forward
+# across extractions, not regenerated.
 #
 # Each directive MAY carry a `verify:` shell command run by
 # `edikt verify gov <id>`. Exit 0 = the directive holds. Omit when no
@@ -78,11 +79,11 @@ manual_directives: []
 # Auto-directives the user rejected. Subtracted from directives[] at compile.
 suppressed_directives: []
 
-# Pre-action reminders aggregated into governance.md § Reminders.
+# Pre-action reminders render per topic only where they add to a rule.
 # Format: "Before {action} → {check} (ref: {ID})"
 reminders: []
 
-# Verification checklist items aggregated into governance.md § Verification Checklist.
+# Verification items stay in sidecars for verification tooling and scoring.
 # Two accepted shapes (oneOf in the schema):
 #   - "[ ] bare-string checklist item (ref: ADR-NNN)"        # legacy form
 #   - text: "[ ] structured form (ref: ADR-NNN)"             # preferred for new entries

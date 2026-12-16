@@ -10,7 +10,9 @@ import (
 // corpusSidecar is a REAL accepted sidecar from this repository, not a
 // hand-written fixture. A hand-written one can drift from what the extractor
 // actually emits, and the whole point is what happens to real output.
-const corpusSidecar = "../../../../docs/architecture/decisions/" +
+// It lives in ../../../../test/fixtures/sidecar-v2-corpus, a frozen v2 copy: the live corpus is schema
+// v3 and these tests pin v2 behaviour.
+const corpusSidecar = "../../../../test/fixtures/sidecar-v2-corpus/decisions/" +
 	"ADR-057-topic-descriptions-are-proposed-once-per-topic.edikt.yaml"
 
 func loadCorpus(t *testing.T) string {
@@ -25,6 +27,7 @@ func loadCorpus(t *testing.T) string {
 // TestBaselineCorpusSidecarValidates is the NEGATIVE CONTROL for every test
 // below: if the unmodified file did not validate, a rejection in the mutated
 // cases would prove nothing about the mutation.
+// Uses the frozen v2 fixture in ../../../../test/fixtures/sidecar-v2-corpus (live corpus is v3; this pins v2).
 func TestBaselineCorpusSidecarValidates(t *testing.T) {
 	if err := ValidateRawAgainstSchemaV2([]byte(loadCorpus(t))); err != nil {
 		t.Fatalf("unmodified corpus sidecar must validate; got: %v", err)
@@ -34,6 +37,7 @@ func TestBaselineCorpusSidecarValidates(t *testing.T) {
 // TestRejectionNamesTheField is the point of rejectfmt.go. A colleague spent
 // two hours on an extraction that failed because one over-length field
 // rejected the entire sidecar and nothing said which field.
+// Uses the frozen v2 fixture in ../../../../test/fixtures/sidecar-v2-corpus (live corpus is v3; this pins v2).
 func TestRejectionNamesTheField(t *testing.T) {
 	base := loadCorpus(t)
 
@@ -132,6 +136,7 @@ func assertContract(t *testing.T, msg string) {
 // rejections in two different formats -- v1 compacted and truncated at 137
 // chars, v2 returned the raw multi-line error. Neither reliably delivered the
 // field name.
+// Uses the frozen v2 fixture in ../../../../test/fixtures/sidecar-v2-corpus (live corpus is v3; this pins v2).
 func TestV1AndV2RejectInTheSameShape(t *testing.T) {
 	base := loadCorpus(t)
 	over := strings.Replace(base, "  - text:",

@@ -328,23 +328,18 @@ func TestSidecarChecks_anchorDrift(t *testing.T) {
 	if !ran {
 		t.Fatal("expected sidecar checks to run")
 	}
-	if errs != 1 {
-		t.Fatalf("drifted anchor: expected exactly 1 error, got %d\n%s", errs, buf.String())
+	if errs != 0 || strings.Contains(buf.String(), "ANCHOR DRIFT") {
+		t.Fatalf("a uniquely located quote with wrong recorded lines is current: %d\n%s", errs, buf.String())
 	}
-	out := buf.String()
-	if !strings.Contains(out, "ANCHOR DRIFT") {
-		t.Fatalf("expected ANCHOR DRIFT finding; got:\n%s", out)
+	// A deleted quote still faults and retains its measured denominator.
+	writeFile(t, filepath.Join(root, "docs/architecture/decisions/ADR-600-drift.edikt.yaml"),
+		strings.ReplaceAll(driftedSidecar(mdRel), `quote: "Hooks must emit JSON."`, `quote: "An absent quote."`))
+	buf.Reset()
+	errs, _, ran = runSidecarChecks(root, &buf)
+	if !ran || errs != 1 || !strings.Contains(buf.String(), "ANCHOR DRIFT") || !strings.Contains(buf.String(), "1 of 1 anchor(s)") || !strings.Contains(buf.String(), "An absent quote.") {
+		t.Fatalf("missing quote must fault with denominator and quote: %d\n%s", errs, buf.String())
 	}
-	// The denominator must travel with the verdict (INV-013): a fault count
-	// alone does not say what it was drawn from.
-	if !strings.Contains(out, "1 of 1 anchor(s)") {
-		t.Fatalf("expected the anchor denominator in the message; got:\n%s", out)
-	}
-	// The message must name what is actually at the recorded lines — that is
-	// what makes an off-by-one obvious rather than merely reported.
-	if !strings.Contains(out, "# ADR-600-drift.md") {
-		t.Fatalf("expected the actual line content in the message; got:\n%s", out)
-	}
+
 }
 
 // A sidecar whose parent is missing must be reported ONCE, by the orphan
@@ -445,9 +440,17 @@ func TestSidecarChecks_anchorDrift_statusFiltered(t *testing.T) {
 	if !strings.Contains(out, "skipped: docs/architecture/decisions/ADR-600-superseded.edikt.yaml anchors not checked") {
 		t.Fatalf("the skip must be said with its status:\n%s", out)
 	}
-	if !strings.Contains(out, "ANCHOR DRIFT: docs/architecture/decisions/ADR-601-accepted.edikt.yaml") || errs != 1 {
-		t.Fatalf("the accepted artifact's broken anchors are still the finding (errs=%d):\n%s", errs, out)
+	if errs != 0 || strings.Contains(out, "ANCHOR DRIFT:") {
+		t.Fatalf("accepted quote remains current despite the recorded range: %d\n%s", errs, out)
 	}
+	writeFile(t, filepath.Join(root, "docs/architecture/decisions/ADR-601-accepted.edikt.yaml"),
+		strings.ReplaceAll(driftedSidecar(acc), `quote: "Hooks must emit JSON."`, `quote: "An absent quote."`))
+	buf.Reset()
+	errs, _, _ = runSidecarChecks(root, &buf)
+	if !strings.Contains(buf.String(), "ANCHOR DRIFT: docs/architecture/decisions/ADR-601-accepted.edikt.yaml") || errs != 1 {
+		t.Fatalf("the accepted artifact's deleted quote is still a finding (errs=%d):\n%s", errs, buf.String())
+	}
+
 }
 
 // bok round 6 (build 9937d03a): doctor raised ANCHOR DRIFT, with "run

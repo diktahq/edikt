@@ -175,6 +175,9 @@ func runAddManualDirective(cmd *cobra.Command, args []string) error {
 	// ── Append ───────────────────────────────────────────────────────────────
 
 	sc.ManualDirectives = append(sc.ManualDirectives, text)
+	if sc.SchemaVersion == sidecar.SchemaVersionV3 {
+		sc.ManualDirectiveIDs = append(sc.ManualDirectiveIDs, sidecar.MintManualID(sc))
+	}
 
 	// ── Validate (exit 1 on validation error) ────────────────────────────────
 

@@ -72,8 +72,9 @@ script-interpreter heredocs the installer no longer needs.
 Reads EDIKT_ROOT (template source), CLAUDE_HOME (settings.json
 destination — resolved via internal/claudepaths), and EDIKT_HOOK_DIR (the
 value substituted into the template) from the environment. install.sh's
-write_settings_json is now a thin wrapper that exports all three before
-invoking this verb.
+write_settings_json also sets EDIKT_SETTINGS_SCOPE to global or project.
+Only project installs register hooks. Global installs preserve existing
+hooks, including legacy registrations that doctor offers to remove.
 
 Exit codes (mapped onto install.sh's EX_* contract — see
 installSettingsExitToShellEx):
@@ -81,13 +82,13 @@ installSettingsExitToShellEx):
      pre-Go behavior)
   2  permission error writing settings.json, the sidecar, or their
      parent directories
-  4  invalid EDIKT_HOOK_DIR, invalid JSON after substitution, or the
-     managed sidecar could not be written (fatal)
+  4  invalid inputs, refused overwrite, or a managed sidecar failure
 
-This verb REPLACES settings.json in full. If the file on disk carries hook
-entries this template does not produce — your own hooks, or another tool's —
-the write is refused and nothing is touched; --repair fixes the two
-mechanical defects in place, and --force overwrites regardless.
+Existing settings outside permissions and project hooks are preserved.
+If a project carries non-template hooks the write is refused unless you
+explicitly pass --force. A permissions block that differs from its recorded
+hash is refused unless you explicitly pass --overwrite-permissions. The same
+consent is required for differing user permissions on the first global install.
 
 --repair acts on the user-scope settings.json the claude root resolves.
 --repair --project acts on the project's own .claude/settings.json instead
@@ -101,9 +102,8 @@ it refuses with the bad-input exit.`,
 			return runInstallSettingsRepair(installSettingsProject)
 		}
 		if installSettingsProject {
-			// The full write REPLACES a settings file and records the
-			// managed sidecar for it; neither has a project-scope design
-			// yet. Refuse rather than guess (D-P b covers the repair only).
+			// install.sh passes both scope and target for a full install.
+			// Only --repair resolves its own project from cwd.
 			return &exitCodeError{code: installSettingsExitToShellEx(installSettingsExitBadInput),
 				msg: "--project is supported with --repair only: edikt install settings --repair --project"}
 		}
@@ -122,12 +122,18 @@ it refuses with the bad-input exit.`,
 			return &exitCodeError{code: installSettingsExitToShellEx(installSettingsExitBadInput), msg: err.Error()}
 		}
 
+		scope := os.Getenv("EDIKT_SETTINGS_SCOPE")
+		if scope != "" && scope != "global" && scope != "project" {
+			return &exitCodeError{code: installSettingsExitToShellEx(installSettingsExitBadInput), msg: "EDIKT_SETTINGS_SCOPE must be global or project"}
+		}
 		opts := installsettings.Options{
-			TemplatePath: filepath.Join(ediktRoot, "templates", "settings.json.tmpl"),
-			SettingsPath: settingsPath,
-			SidecarPath:  sidecarPath,
-			HookDir:      os.Getenv("EDIKT_HOOK_DIR"),
-			Force:        installSettingsForce,
+			UserScope:            scope != "project",
+			TemplatePath:         filepath.Join(ediktRoot, "templates", "settings.json.tmpl"),
+			SettingsPath:         settingsPath,
+			SidecarPath:          sidecarPath,
+			HookDir:              os.Getenv("EDIKT_HOOK_DIR"),
+			Force:                installSettingsForce,
+			OverwritePermissions: installSettingsOverwritePermissions,
 		}
 
 		skipped, werr := installsettings.Write(opts)
@@ -138,7 +144,11 @@ it refuses with the bad-input exit.`,
 			fmt.Fprintf(os.Stderr, "warn: settings.json.tmpl not found at %s — skipping settings.json write\n", opts.TemplatePath)
 			return nil
 		}
-		fmt.Fprintf(os.Stderr, "wrote %s (hook dir: %s)\n", settingsPath, opts.HookDir)
+		if opts.UserScope {
+			fmt.Fprintf(os.Stderr, "wrote %s (hooks register at project scope only)\n", settingsPath)
+		} else {
+			fmt.Fprintf(os.Stderr, "wrote %s (hook dir: %s)\n", settingsPath, opts.HookDir)
+		}
 		return nil
 	},
 }
@@ -157,6 +167,10 @@ func classifySettingsError(err error) int {
 		// the message names both remedies.
 		return installSettingsExitBadInput
 	}
+	var perr *installsettings.PermissionsEditedError
+	if errors.As(err, &perr) {
+		return installSettingsExitBadInput
+	}
 	var ferr *installsettings.FatalSidecarError
 	if errors.As(err, &ferr) {
 		return installSettingsExitFatal
@@ -167,17 +181,18 @@ func classifySettingsError(err error) int {
 	return installSettingsExitFatal
 }
 
-// installSettingsRepair backs --repair: fix the two mechanical defects a
+// installSettingsRepair backs --repair: fix the mechanical defects a
 // shipped settings.json can carry (an unsubstituted ${EDIKT_HOOK_DIR}, a
-// statusLine without type) in place, touching nothing else. /edikt:upgrade's
+// statusLine without type, rejected permission values) in place. /edikt:upgrade's
 // pre-flights call this; doctor names it as the remedy and stays read-only.
 var installSettingsRepair bool
 
 // installSettingsForce backs --force: overwrite a settings.json that carries
 // hook entries the template does not produce. Without it the write refuses
-// (D83 a) — `install settings` replaces the whole file, so the natural
-// recovery from a broken settings file would delete every user-added hook.
+// (D83 a) to avoid deleting user-added project hooks.
 var installSettingsForce bool
+
+var installSettingsOverwritePermissions bool
 
 // installSettingsProject backs --project: act on the project's own
 // .claude/settings.json instead of the user-scope file the claude root
@@ -245,6 +260,9 @@ func runInstallSettingsRepair(project bool) error {
 	if rep.AddedType {
 		fmt.Fprintf(os.Stderr, "repaired %s: added statusLine.type\n", settingsPath)
 	}
+	for _, change := range rep.Permissions {
+		fmt.Fprintf(os.Stderr, "repaired %s: %s\n", settingsPath, change)
+	}
 	if rep.Empty() {
 		fmt.Fprintf(os.Stderr, "%s: nothing to repair\n", settingsPath)
 	}
@@ -252,9 +270,10 @@ func runInstallSettingsRepair(project bool) error {
 }
 
 func init() {
-	installSettingsCmd.Flags().BoolVar(&installSettingsForce, "force", false, "overwrite settings.json even when it carries hook entries this template does not produce (they are lost)")
+	installSettingsCmd.Flags().BoolVar(&installSettingsForce, "force", false, "replace project hook entries even when the template does not produce them (they are lost)")
+	installSettingsCmd.Flags().BoolVar(&installSettingsOverwritePermissions, "overwrite-permissions", false, "replace permissions even when they differ from the recorded managed hash (user permission edits are lost)")
 	installSettingsCmd.Flags().BoolVar(&installSettingsProject, "project", false, "with --repair: repair the project's .claude/settings.json (found by walking up to .edikt/) instead of the user-scope file; the user file and its managed sidecar are left untouched")
-	installSettingsCmd.Flags().BoolVar(&installSettingsRepair, "repair", false, "repair an existing settings.json in place (unsubstituted ${EDIKT_HOOK_DIR}, missing statusLine.type) instead of writing it from the template")
+	installSettingsCmd.Flags().BoolVar(&installSettingsRepair, "repair", false, "repair an existing settings.json in place (unsubstituted ${EDIKT_HOOK_DIR}, missing statusLine.type, rejected permission values) instead of writing it from the template")
 	installCmd.AddCommand(installSettingsCmd)
 	mutatingCommands["settings"] = true
 }

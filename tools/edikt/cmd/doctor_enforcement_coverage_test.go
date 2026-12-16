@@ -151,3 +151,87 @@ suppressed_directives:
 		t.Fatalf("a suppressed directive must not be counted -- want '1 of 1', got:\n%s", s)
 	}
 }
+
+func TestEnforcementCoverage_SuppressedProhibitionsAreNotCounted(t *testing.T) {
+	root := t.TempDir()
+	plantSidecarWithVerifies(t, root, "ADR-804", `directives:
+  - text: "MUST NOT use retired transport."
+    source_excerpts:
+      - line_start: 5
+        line_end: 5
+        quote: "Body."
+    verify: "true"
+    verify_kind: structural
+prohibitions:
+  - text: "MUST NOT use retired transport."
+    source_excerpts:
+      - line_start: 5
+        line_end: 5
+        quote: "Body."
+    verify: "false"
+    verify_kind: behavioral
+  - text: "MUST NOT enforce retired policy."
+    source_excerpts:
+      - line_start: 5
+        line_end: 5
+        quote: "Body."
+  - text: "MUST NOT break live transport."
+    source_excerpts:
+      - line_start: 5
+        line_end: 5
+        quote: "Body."
+    verify: "true"
+    verify_kind: structural
+  - text: "MUST NOT use retired transport. "
+    source_excerpts:
+      - line_start: 5
+        line_end: 5
+        quote: "Body."
+suppressed_directives:
+  - "MUST NOT break live transport."
+suppressed_prohibitions:
+  - "MUST NOT use retired transport."
+  - "MUST NOT enforce retired policy."
+`)
+	plantSidecarWithVerifies(t, root, "ADR-805", `prohibitions:
+  - text: "MUST NOT run retired check."
+    source_excerpts:
+      - line_start: 5
+        line_end: 5
+        quote: "Body."
+    verify: "false"
+    verify_kind: behavioral
+suppressed_prohibitions:
+  - "MUST NOT run retired check."
+`)
+	var out bytes.Buffer
+	runEnforcementCoverageCheck(root, &out)
+	s := out.String()
+	for _, want := range []string{"2 of 3", "66%; structural 2", "1 unenforced", "1 artifact(s) with a verify have never run (ADR-804)"} {
+		if !strings.Contains(s, want) {
+			t.Errorf("coverage must exclude suppressed prohibitions; missing %q:\n%s", want, s)
+		}
+	}
+	if strings.Contains(s, "behavioral") || strings.Contains(s, "ADR-805") {
+		t.Errorf("suppressed prohibitions must not contribute kinds or never-run artifacts:\n%s", s)
+	}
+}
+
+func TestEnforcementCoverage_OnlySuppressedProhibitionsIsSilent(t *testing.T) {
+	root := t.TempDir()
+	plantSidecarWithVerifies(t, root, "ADR-806", `prohibitions:
+  - text: "MUST NOT run retired check."
+    source_excerpts:
+      - line_start: 5
+        line_end: 5
+        quote: "Body."
+    verify: "false"
+suppressed_prohibitions:
+  - "MUST NOT run retired check."
+`)
+	var out bytes.Buffer
+	runEnforcementCoverageCheck(root, &out)
+	if out.Len() != 0 {
+		t.Fatalf("a corpus with only suppressed prohibitions has nothing to measure:\n%s", out.String())
+	}
+}

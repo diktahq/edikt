@@ -1,6 +1,8 @@
 ---
 name: init
 description: "Intelligent onboarding — detect project, infer architecture, install guardrails"
+tier_2_dependency: "edikt config"
+on_absent: skip-with-warning
 effort: normal
 allowed-tools:
   - Read
@@ -11,6 +13,11 @@ allowed-tools:
   - Grep
   - Agent
 stops:
+  - id: codex-hooks-opt-in
+    class: risk
+    default: "no"
+    on_silence: safe-side
+    prompt: "Enforce rules in interactive Codex sessions?"
   - id: adr-path-handling
     class: selection
     default: adopt
@@ -81,6 +88,12 @@ CRITICAL: NEVER guess or invent project details. If something is unclear, ask. I
 
 ## Instructions
 
+Leave model selection to the active harness.
+In Codex, never prompt for Claude models or invoke Claude. In a shared project, resolve choices separately for each harness. The list of governance output platforms does not choose a model provider.
+Preserve explicit project choices. During setup, init and onboarding, omit model keys and agent overrides by default. Never persist the current session's model as a project default.
+For an explicit override, use only models the selected harness and provider report as available. If discovery is unavailable, ask for a model ID.
+For a separate process, omit the model flag to use its host default. If no default is available, ask before dispatch or report that configuration is required in unattended mode.
+
 ### 0. Resolve the template root
 
 Every step below that reads a shipped template MUST resolve the template root through this order — project-mode first, never a hardcoded global path (same order as `/edikt:upgrade` §0y-bis):
@@ -97,6 +110,59 @@ else
 fi
 ```
 
+### 0a. Interactive Codex hooks — explicit opt-in
+
+Run this step once per init invocation, before either existing-project or new
+project onboarding. Detection must precede any generated `AGENTS.md` or `.codex/`.
+If the run is non-interactive (automation, CI, or no human available to answer),
+do not ask, do not run the setter, and write nothing for this key. Automation
+must never opt in on the user's behalf, including through headless answers.
+
+Check `command -v edikt` first. If absent, warn: `edikt binary not found; install
+the edikt helper, then use /edikt:config set codex.hooks.enabled true to opt in.`
+Skip this step without changing config. Otherwise run:
+
+```bash
+EDIKT_INVOKER=/edikt:init edikt config codex-hooks detect
+```
+
+Consume only its exit code: 0 means detected (`.codex/` directory, `AGENTS.md`
+file, or a Codex program on PATH); 3 means absent. Show output verbatim. On any
+other exit, report detection as unmeasured with the diagnostic and skip opt-in.
+Do not execute Codex to detect it.
+
+Only when detected and interactive, show these two statements before the
+single `codex-hooks-opt-in` question declared in frontmatter:
+
+Codex will show a folder-trust prompt.
+Codex will show a hook-trust prompt.
+
+<!-- stop: codex-hooks-opt-in -->
+Ask that question exactly once through the host's question UI or a natural-language
+reply. Accept only an explicit yes from the human, never a default, silence,
+an inferred preference, or approval of another setup question. Do not re-ask
+on an unclear answer. The policy for this invocation is:
+
+| Detection | Run | Answer | Question | Action |
+| --- | --- | --- | --- | --- |
+| detected | interactive | explicit yes | ask once | set true |
+| detected | interactive | any other answer | ask once | write nothing |
+| detected | non-interactive | any | do not ask | write nothing |
+| absent | any | any | do not ask | write nothing |
+
+Run the following only on an explicit yes. If `.edikt/config.yaml` already
+exists, run it now; for new setup, retain that human answer and run it once
+immediately after §4 creates config, before governance compile:
+
+```bash
+EDIKT_INVOKER=/edikt:init edikt config codex-hooks set true
+```
+
+On setter failure, show the diagnostic; do not claim hooks were enabled. Any
+other answer leaves this key absent or false and runs no setter, including
+`set false`. Preserve an existing explicit team opt-in when onboarding a member;
+declining this question changes nothing. Never write the Codex home or Codex trust state.
+
 ### 1. Check for Existing Setup
 
 ```bash
@@ -109,8 +175,31 @@ ls -la .edikt/ 2>/dev/null || echo "No .edikt/ directory"
 
   **Step 0 — edikt version gate (blocking):**
   ```bash
-  INSTALLED=$(cat ~/.edikt/VERSION 2>/dev/null | tr -d '[:space:]' || echo "unknown")
-  PROJECT=$(grep '^edikt_version:' .edikt/config.yaml | awk '{print $2}' | tr -d '"')
+  # Resolve the launcher the way commands/upgrade.md 0y does: project-mode first, then PATH.
+  EDIKT_BIN=""
+  if [ -x ".edikt/bin/edikt" ]; then EDIKT_BIN=".edikt/bin/edikt"
+  elif command -v edikt >/dev/null 2>&1; then EDIKT_BIN="edikt"; fi
+  # The launcher's own version, then the active payload's VERSION file (the versioned layout
+  # keeps it at current/, never at ~/.edikt/ itself). Test the variable after the pipeline:
+  # `||` after a pipe never fires, because `tr` succeeds on empty input.
+  # Only a value shaped like a version counts: `edikt version` can print the sentinel
+  # `no version installed`, which `tr` squeezes into `noversioninstalled`. Anything else falls
+  # through to the VERSION file, then to unknown.
+  _ver_re='^v?[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?$'
+  INSTALLED=""
+  [ -n "$EDIKT_BIN" ] && INSTALLED=$("$EDIKT_BIN" version 2>/dev/null | tr -d '[:space:]')
+  printf '%s' "$INSTALLED" | grep -qE "$_ver_re" || INSTALLED=""
+  if [ -z "$INSTALLED" ]; then
+    for _v in ".edikt/current/VERSION" "${EDIKT_ROOT:-${EDIKT_HOME:-$HOME/.edikt}}/current/VERSION"; do
+      [ -r "$_v" ] || continue
+      INSTALLED=$(tr -d '[:space:]' < "$_v")
+      printf '%s' "$INSTALLED" | grep -qE "$_ver_re" && break
+      INSTALLED=""
+    done
+  fi
+  [ -z "$INSTALLED" ] && INSTALLED="unknown"
+  PROJECT=$(grep '^edikt_version:' .edikt/config.yaml 2>/dev/null | awk '{print $(2)}' | tr -d '"')
+  printf 'INSTALLED=%s\nPROJECT=%s\n' "$INSTALLED" "$PROJECT"
   ```
   - If `INSTALLED` is a valid version AND `INSTALLED` < `PROJECT`:
     ```
@@ -118,13 +207,13 @@ ls -la .edikt/ 2>/dev/null || echo "No .edikt/ directory"
        Installed: {INSTALLED}
        Required:  {PROJECT}
 
-    Run: curl -fsSL https://github.com/diktahq/edikt/releases/download/v0.9.1/install.sh | bash
+    Run: curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash
     Then re-run /edikt:init.
     ```
     Stop here.
   - If `INSTALLED` == "unknown": warn but don't block:
     ```
-    ⚠️  Could not detect installed edikt version (~/.edikt/VERSION missing).
+    ⚠️  Could not detect installed edikt version (no launcher answered and no current/VERSION was found).
        Proceeding with checks — results may be unreliable.
     ```
 
@@ -832,6 +921,22 @@ Agents (✓ = matched to your stack):
     [ ] ux                 — user experience
 ```
 
+**Codex support** — ask: "Is this project's code also written by Codex?"
+If yes, write `platforms: [claude, codex]` in `.edikt/config.yaml`.
+If no, omit `platforms` entirely; an absent key defaults to `[claude]`.
+With Codex enabled, governance compile writes the root `AGENTS.md` managed
+block and `.agents/skills/`. Both must be committed so teammates' Codex
+sessions receive the governance instructions. Codex hooks are a separate
+explicit opt-in handled once in §0a; platform selection never enables them.
+
+**Governance review** — follow `commands/_shared-review-interview.md`: read-only
+named-signal detection pre-selects `standard` for human mode even without signals,
+and `off` for loop mode unless a named loop signal recommends `standard`. Ask both
+questions once each. Only confirmed answers enter the config below; unanswered
+means omit the review block. Offer `templates/ci/edikt-review.yaml` separately and
+install it only when explicitly selected, after showing version pins and secret requirements.
+Copy an accepted CI template to `.github/workflows/edikt-review.yaml`.
+
 **SDLC** — include in the same view, not a separate prompt:
 
 ```
@@ -887,7 +992,8 @@ You can change any of them later:
 
   • Edit directly — modify any file in .claude/rules/ after init
   • Override a pack — copy it to .edikt/rules/{name}.md and edit there
-  • Extend a pack — add rules in .edikt/rules/{name}-extensions.md
+  • Adding rules to a built-in pack with an extension file is not supported yet —
+    to change a pack, copy it to .edikt/rules/{name}.md and edit there
 
 Installing now — this writes:
 
@@ -939,7 +1045,12 @@ for src in "$EDIKT_TEMPLATES"/schemas/*.schema.json; do
 done
 ```
 
-**`.edikt/config.yaml`** — Read `~/.edikt/VERSION` for version.
+**`.edikt/config.yaml`** — Run the version block from Step 0 here even on a fresh project. Use the printed `INSTALLED` value without a leading `v` as the version. If it is `unknown`, stop before writing config and ask the user to activate an edikt version.
+
+When the Codex answer in step 3 is yes, add the top-level line
+`platforms: [claude, codex]` to the generated config below. Otherwise omit it.
+Omit `codex.hooks.enabled` from generated config. After writing config, apply
+only the retained explicit hook opt-in from §0a through its setter, once.
 
 ```yaml
 # .edikt/config.yaml — generated by edikt:init
@@ -947,6 +1058,11 @@ edikt_version: {version}
 base: docs
 
 stack: [{detected or stated stack}]
+
+# Omit this entire review block if the interview was unanswered.
+review:
+  mode: {owner-confirmed review.mode: standard or off}
+  loop: {owner-confirmed review.loop: standard or off}
 
 paths:
   decisions: {$DETECTED_DECISIONS_PATH if user chose Adopt, else docs/architecture/decisions}
@@ -1064,9 +1180,11 @@ state/
 ```
 
 For each enabled rule:
-1. Check for project override at `.edikt/templates/{name}.md` — use it if exists
-2. Otherwise Read the template from the exact path above (base/lang/framework tier)
-3. Write to `.claude/rules/{name}.md`
+1. Check for a project override at `.edikt/rules/{name}.md` — if it exists, use it instead of the built-in pack, and print one line: `{name}: using .edikt/rules/{name}.md — it replaces the built-in pack entirely (adding rules to a pack with an extension file is not supported yet)`
+2. If it is absent and `.edikt/templates/{name}.md` exists, use that file and print one line telling the user to move it to `.edikt/rules/{name}.md`. Never drop an existing override silently. When both files exist, `.edikt/rules/{name}.md` wins and one line says the `.edikt/templates/{name}.md` file is ignored
+3. Otherwise Read the template from the exact path above (base/lang/framework tier)
+4. Never append a `rules.{name}.extend` file: extension files are not supported yet, so a configured one is not applied. When `rules.{name}.extend` is set for a pack being installed (block or flow style), print one line: `⚠ {name}: rules.{name}.extend ({file}) is not applied in this version — copy the pack into .edikt/rules/{name}.md and add the rules there`
+5. Write to `.claude/rules/{name}.md`
 
 Tier mapping:
 - Base: code-quality, testing, security, error-handling, api, architecture, database, frontend, observability, seo
@@ -1076,21 +1194,92 @@ Tier mapping:
 If the template file doesn't exist at the expected path:
 ```
 Rule template not found: $EDIKT_TEMPLATES/rules/{tier}/{name}.md
-Install edikt globally: curl -fsSL https://github.com/diktahq/edikt/releases/download/v0.9.1/install.sh | bash
+Install edikt globally: curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash
 ```
 
 **`CLAUDE.md`** — Read the template from `$EDIKT_TEMPLATES/CLAUDE.md.tmpl`. Sentinel merge using `[edikt:start]` / `[edikt:end]` markers. Fill template variables from config.
 
-Detect the existing sentinel format before writing. New format takes precedence if both exist:
+Resolve before editing: choose the file to create or edit, following symlinks
+to a regular file inside the physical project root and validating the resolved
+path. Both managed blocks may safely live in `AGENTS.md`; no prompt is needed.
+Run this block once before the Read + Edit procedure below. New sentinel format
+takes precedence if both exist:
 ```bash
-if grep -qF '[edikt:start]' CLAUDE.md 2>/dev/null; then
+# edikt-test-block: init-managed-block-resolution
+# Resolve parents physically and follow each final link without requiring realpath.
+# Link text (minus any project-root prefix) and resolved project-relative paths
+# use the allowlist ^[A-Za-z0-9._/-]+$; the quoted physical root may contain spaces or Unicode.
+claude_md_path_allowed() {
+  case "${1}" in ""|*[!A-Za-z0-9._/-]*) return 1 ;; esac
+}
+claude_md_resolve() {
+  CLAUDE_MD_PATH=""
+  CLAUDE_MD_ERROR=""
+  CLAUDE_MD_LINK=0
+  claude_md_root=$(pwd -P)
+  claude_md_target="${1}"
+  claude_md_hops=0
+  while :; do
+    claude_md_parent=$(cd -P -- "$(dirname "$claude_md_target")" 2>/dev/null && pwd -P) || {
+      CLAUDE_MD_ERROR="parent cannot be resolved (missing directory or symlink loop)"; return 1
+    }
+    claude_md_target="$claude_md_parent/${claude_md_target##*/}"
+    if [ ! -L "$claude_md_target" ]; then break; fi
+    CLAUDE_MD_LINK=1
+    claude_md_hops=$((claude_md_hops + 1))
+    if [ "$claude_md_hops" -gt 40 ]; then
+      CLAUDE_MD_ERROR="symlink loop or more than 40 links"; return 1
+    fi
+    claude_md_link=$(readlink -n "$claude_md_target" 2>/dev/null && printf '.') || {
+      CLAUDE_MD_ERROR="symlink cannot be read"; return 1
+    }
+    # macOS/GNU readlink -n and a marker preserve target newlines so the
+    # allowlist rejects them instead of editing a different file.
+    claude_md_link=${claude_md_link%?}
+    if ! claude_md_path_allowed "${claude_md_link#"$claude_md_root"/}"; then
+      CLAUDE_MD_ERROR="symlink target fails the path allowlist"; return 1
+    fi
+    case "$claude_md_link" in
+      /*) claude_md_target="$claude_md_link" ;;
+      *) claude_md_target="$claude_md_parent/$claude_md_link" ;;
+    esac
+  done
+  case "$claude_md_target" in
+    "$claude_md_root"/*) ;;
+    *) CLAUDE_MD_ERROR="resolved target is outside the project"; return 1 ;;
+  esac
+  if ! claude_md_path_allowed "${claude_md_target#"$claude_md_root"/}"; then
+    CLAUDE_MD_ERROR="resolved target fails the path allowlist"; return 1
+  fi
+  if [ ! -f "$claude_md_target" ]; then
+    if [ "${2}" != create ] || [ "$CLAUDE_MD_LINK" = 1 ] || [ -e "$claude_md_target" ]; then
+      CLAUDE_MD_ERROR="target is not a regular file (missing or dangling link)"; return 1
+    fi
+  fi
+  CLAUDE_MD_PATH="${claude_md_target#"$claude_md_root"/}"
+  if [ "$CLAUDE_MD_PATH" != "${1}" ]; then CLAUDE_MD_LINK=1; fi
+}
+CLAUDE_MD_NEEDS_ATTENTION=0
+SENTINEL="none"
+if ! claude_md_resolve CLAUDE.md create; then
+  printf '%s\n' "CLAUDE.md — $CLAUDE_MD_ERROR; fix the path inside the project and rerun /edikt:init"
+  CLAUDE_MD_PATH=""; SENTINEL="refused"; CLAUDE_MD_NEEDS_ATTENTION=1
+elif grep -qF '[edikt:start]' "$CLAUDE_MD_PATH" 2>/dev/null; then
   SENTINEL="new"
-elif grep -qF '<!-- edikt:start' CLAUDE.md 2>/dev/null; then
+elif grep -qF '<!-- edikt:start' "$CLAUDE_MD_PATH" 2>/dev/null; then
   SENTINEL="old"
-else
-  SENTINEL="none"
+fi
+if [ -n "$CLAUDE_MD_PATH" ] && [ "$CLAUDE_MD_LINK" = 1 ]; then
+  claude_md_note=""
+  if [ "$CLAUDE_MD_PATH" = AGENTS.md ]; then claude_md_note="; both blocks live in AGENTS.md"; fi
+  printf '%s\n' "CLAUDE.md is a symlink to $CLAUDE_MD_PATH: editing $CLAUDE_MD_PATH$claude_md_note"
 fi
 ```
+
+If `SENTINEL=refused`, skip this artifact and its provenance record; include
+it in init's needs-attention count (`CLAUDE_MD_NEEDS_ATTENTION=1`).
+From here on, every Read, every Edit and every provenance record in this
+section uses `$CLAUDE_MD_PATH`, never the literal `CLAUDE.md`.
 
 Four cases:
 - **No CLAUDE.md** (`SENTINEL=none`) — create the file with the new `[edikt:start]` / `[edikt:end]` markers
@@ -1102,7 +1291,7 @@ Never Write the whole file — use Read + Edit.
 
 **Provenance record.** After the block is written (the first three cases; the fourth stops and writes nothing), record where it came from, so `/edikt:upgrade` can tell an unedited block from an edited one without asking. The record lives where `/edikt:upgrade` §2b reads it: `~/.edikt/state/claude-md-managed.json`, a JSON object keyed by the absolute project root. Read the file (treat a missing file as `{}`; if it exists and does not parse, leave it alone and say `provenance record not written: ~/.edikt/state/claude-md-managed.json is unreadable`), set this project's entry, and write the file back, keeping every other project's entry as it was. The entry has exactly these fields:
 
-- `claude_md_path` — the file the block was written to, relative to the project root (`CLAUDE.md`).
+- `claude_md_path` — `$CLAUDE_MD_PATH`, the resolved file the block was written to, relative to the project root (for example `AGENTS.md` when `CLAUDE.md` links to it).
 - `template_hash` — the `md5` of the raw bytes of `$EDIKT_TEMPLATES/CLAUDE.md.tmpl`, before any substitution.
 - `template_version` — the installed edikt version.
 - `managed_hash` — the `sha256` of the managed block's bytes: the bytes from the `[edikt:start]` line through the `[edikt:end]: #` line inclusive, with no trailing newline, exactly as defined in `/edikt:upgrade` §2b ("The managed block's bytes"). Hash what is now in the file, not what you meant to write.
@@ -1186,7 +1375,7 @@ For each enabled agent from step 3, follow this install sequence — do not shor
 
 **b. Compute hash** — Compute the md5 of the raw source template file before any modification. This is `edikt_template_hash`. Command:
 - macOS: `md5 -q $EDIKT_TEMPLATES/agents/{name}.md`
-- Linux: `md5sum $EDIKT_TEMPLATES/agents/{name}.md | awk '{print $1}'`
+- Linux: `md5sum $EDIKT_TEMPLATES/agents/{name}.md | awk '{print $(1)}'`
 
 Hash before substitution. This is the stable anchor for upgrade comparison — it records "what the template looked like when installed," not "what the installed file looks like after customization."
 
@@ -1205,11 +1394,11 @@ Hash before substitution. This is the stable anchor for upgrade comparison — i
 **e. Update frontmatter** — The installed file must have these two fields in its YAML frontmatter:
 ```yaml
 edikt_template_hash: "<md5 computed in step b>"
-edikt_template_version: "<INSTALLED>"   # the value read from ~/.edikt/VERSION in Step 0
+edikt_template_version: "<INSTALLED>"   # the INSTALLED value resolved in Step 0
 ```
 If the frontmatter already contains `edikt_template_hash` or `edikt_template_version` (reinstall scenario), update those values in place. Otherwise append them before the closing `---`.
 
-The version field records which edikt release installed this agent. Use the `INSTALLED` variable from Step 0 (`cat ~/.edikt/VERSION`), not a hardcoded string — the correct value differs across releases and is authoritative from the installed payload.
+The version field records which edikt release installed this agent. Use the `INSTALLED` variable from Step 0, not a hardcoded string — the correct value differs across releases and is authoritative from the installed payload.
 
 The version field records when the agent was installed, not when it was last touched. Write it once at install and never bump it on upgrade-preserved files.
 
@@ -1287,6 +1476,11 @@ If `SIDECAR_COUNT == 0` (no artifacts present yet — common in greenfield), ski
   ✓ Governance    compiled
 ```
 Otherwise (no sidecars generated and none pre-existing — pure greenfield with no artifacts yet), skip the compile and keep the existing reminder from the paragraph above.
+
+If Codex was enabled, report whether compile wrote `AGENTS.md` and
+`.agents/skills/`. Remind the user to commit both with `.edikt/config.yaml`;
+if compile was deferred, explain that these outputs appear on the first
+governance compile and must then be committed.
 
 ### 5. Summary
 

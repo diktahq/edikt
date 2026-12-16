@@ -90,7 +90,7 @@ _ok() { [ -x "$1" ] || return 1; [ "$1" = "$_G" ] && return 0; grep -qF "\"$(pwd
 EDIKT_BIN=""
 for c in "${PWD}/.edikt/bin/edikt" "${PWD}/bin/edikt" "$_G"; do _ok "$c" && { EDIKT_BIN="$c"; break; }; done
 [ -n "$EDIKT_BIN" ] || { command -v edikt >/dev/null 2>&1 && EDIKT_BIN="edikt"; }
-[ -n "$EDIKT_BIN" ] || { printf '%s\n' '<absence-banner>'; exit 0; }
+[ -n "$EDIKT_BIN" ] || { if [ "${EDIKT_UNATTENDED:-}" != "1" ]; then printf '%s\n' '<absence-banner>'; fi; exit 0; }
 exec "$EDIKT_BIN" hook run <name> --event <event>
 `
 

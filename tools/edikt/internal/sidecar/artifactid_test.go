@@ -26,8 +26,8 @@ func TestArtifactIDFromName_SegmentRule(t *testing.T) {
 		{"README.md", "README"},
 	}
 	for _, c := range cases {
-		if got := artifactIDFromName(c.name); got != c.want {
-			t.Errorf("artifactIDFromName(%q) = %q, want %q", c.name, got, c.want)
+		if got := ArtifactIDFromName(c.name); got != c.want {
+			t.Errorf("ArtifactIDFromName(%q) = %q, want %q", c.name, got, c.want)
 		}
 	}
 }
@@ -35,8 +35,8 @@ func TestArtifactIDFromName_SegmentRule(t *testing.T) {
 // The collision is the defect, so it is asserted as one rather than left
 // implicit in two table rows.
 func TestArtifactIDFromName_NonNNNIDsDoNotCollide(t *testing.T) {
-	a := artifactIDFromName("ADR-GOLD-001-a.md")
-	b := artifactIDFromName("ADR-GOLD-002-b.md")
+	a := ArtifactIDFromName("ADR-GOLD-001-a.md")
+	b := ArtifactIDFromName("ADR-GOLD-002-b.md")
 	if a == b {
 		t.Fatalf("two artifacts collided on one id: both resolved to %q — dedup would silently drop one", a)
 	}

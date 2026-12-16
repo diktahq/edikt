@@ -150,6 +150,47 @@ proposed_removals:
 	}
 }
 
+func TestProposedRemovalApproveAllowsSuppressedNamedFileLoss(t *testing.T) {
+	resetApproveFlags(t)
+	root, scPath := scratchProjectForRemoval(t, []string{"test/**/*", "test/unit/hooks/**/*"}, true)
+	t.Chdir(root)
+	sc, err := sidecar.Load(scPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	sc.SuppressedDirectives = []string{sc.Directives[0].Text}
+	body, err := sidecar.Marshal(sc)
+	if err != nil {
+		t.Fatal(err)
+	}
+	mustWrite(t, scPath, string(body))
+	pending := writePendingPaths(t, root, "INV-900", `id: INV-900
+sidecar_path: docs/architecture/invariants/INV-900-scratch.edikt.yaml
+proposed_removals:
+  - glob: "test/**/*"
+    evidence: "the only directive naming the benchmark runner is suppressed"
+`)
+	if err := runApprovePaths("INV-900", "approve"); err != nil {
+		t.Fatalf("approve suppressed rule narrowing: %v", err)
+	}
+	after, err := sidecar.Load(scPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(after.Paths) != 1 || after.Paths[0] != "test/unit/hooks/**/*" {
+		t.Fatalf("paths after removal = %v, want [test/unit/hooks/**/*]", after.Paths)
+	}
+	if after.PathsApproval == nil || after.PathsApproval.GlobsSHA256 != sidecar.HashGlobs(after.Paths) {
+		t.Fatal("missing approval receipt for the narrowed paths")
+	}
+	if len(after.Directives) != 1 || len(after.SuppressedDirectives) != 1 || after.SuppressedDirectives[0] != sc.Directives[0].Text {
+		t.Fatal("approval must preserve the suppressed directive and its suppression")
+	}
+	if _, err := os.Stat(pending); !os.IsNotExist(err) {
+		t.Fatalf("approved pending proposal was not consumed: %v", err)
+	}
+}
+
 // TestProposedRemovalApproveConsidersSimultaneousAdditions covers the
 // common real-world shape: a single approval both drops a broad glob AND
 // adds its narrower evidenced replacements. The starting sidecar has ONLY

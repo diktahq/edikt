@@ -209,7 +209,8 @@ func loadStopPatterns(path string) (*regexp.Regexp, error) {
 
 // ── the scan ────────────────────────────────────────────────────────────────
 
-var stopsHeadingRe = regexp.MustCompile(`^#{1,6}\s`)
+var stopsHeadingRe = regexp.MustCompile(`^ {0,3}#{1,6}\s`)
+var stopsFenceRe = regexp.MustCompile("^ {0,3}(`{3,}|~{3,})(.*)$")
 
 func scanStopPoints(dir string, re *regexp.Regexp) (*stopsScanResult, error) {
 	var paths []string
@@ -273,13 +274,23 @@ func (r *stopsScanResult) scanOne(path string, re *regexp.Regexp) error {
 
 	// Prose side. Body only: the frontmatter's `allowed-tools` list is a tool
 	// declaration, not a place anything waits.
-	anchorSeen := map[string]int{}   // id → line
+	anchorSeen := map[string]int{} // id → line
 	anchorHasProse := map[string]bool{}
 	curAnchor, curAnchorLine := "", 0
+	fence := ""
 	for i := bodyStart; i < len(lines); i++ {
 		lineNo := i + 1
 		ln := lines[i]
-		if stopsHeadingRe.MatchString(ln) {
+		// Keep counting prompts inside examples, but a shell comment in
+		// a fenced block is not a Markdown heading ending the stop's scope.
+		if m := stopsFenceRe.FindStringSubmatch(ln); m != nil {
+			if fence == "" {
+				fence = m[1]
+			} else if strings.HasPrefix(m[1], fence) && strings.TrimSpace(m[2]) == "" {
+				fence = ""
+			}
+		}
+		if fence == "" && stopsHeadingRe.MatchString(ln) {
 			curAnchor, curAnchorLine = "", 0
 		}
 		for _, m := range re.FindAllStringSubmatchIndex(ln, -1) {

@@ -39,13 +39,36 @@ type hookEntry struct {
 	Command string `json:"command"`
 }
 
+// Only a command in an edikt hook directory can be a candidate for
+// removal. A user's own script may share a shipped script's basename.
+func ediktHookBase(h hookEntry, projectRoot string) string {
+	if h.Type != "command" || !strings.HasSuffix(h.Command, ".sh") {
+		return ""
+	}
+	dir := filepath.Dir(h.Command)
+	switch dir {
+	case "${EDIKT_HOOK_DIR}", "$HOME/.edikt/hooks", `"$HOME"/.edikt/hooks`,
+		"$CLAUDE_PROJECT_DIR/.edikt/hooks", `"$CLAUDE_PROJECT_DIR"/.edikt/hooks`:
+		return filepath.Base(h.Command)
+	}
+	for _, base := range []string{os.Getenv("HOME"), projectRoot} {
+		if base != "" && dir == filepath.Join(base, ".edikt", "hooks") {
+			return filepath.Base(h.Command)
+		}
+	}
+	if root := os.Getenv("EDIKT_HOME"); root != "" && dir == filepath.Join(root, "hooks") {
+		return filepath.Base(h.Command)
+	}
+	return ""
+}
+
 // hookBasenames returns event → set of edikt hook basenames registered.
 func hookBasenames(path string) (map[string]map[string]bool, error) {
 	raw, err := os.ReadFile(path)
 	if err != nil {
 		return nil, err
 	}
-	// Settings templates carry ${EDIKT_HOOK_DIR} placeholders; strip for parse.
+	projectRoot := filepath.Dir(filepath.Dir(path))
 	var hs hookSettings
 	if err := json.Unmarshal(raw, &hs); err != nil {
 		return nil, err
@@ -54,8 +77,8 @@ func hookBasenames(path string) (map[string]map[string]bool, error) {
 	for event, groups := range hs.Hooks {
 		for _, g := range groups {
 			for _, h := range g.Hooks {
-				base := filepath.Base(h.Command)
-				if !strings.HasSuffix(base, ".sh") {
+				base := ediktHookBase(h, projectRoot)
+				if base == "" {
 					continue
 				}
 				if out[event] == nil {
@@ -72,6 +95,9 @@ func hookBasenames(path string) (map[string]map[string]bool, error) {
 // at both scopes. Missing or unparseable files mean no overlap is provable —
 // returned as empty with no error (doctor stays quiet rather than guessing).
 func dualHookRegistrations(claudeRoot, projectRoot string) []string {
+	if samePath(filepath.Join(claudeRoot, "settings.json"), filepath.Join(projectRoot, ".claude", "settings.json")) {
+		return nil
+	}
 	userReg, err := hookBasenames(filepath.Join(claudeRoot, "settings.json"))
 	if err != nil {
 		return nil
@@ -109,7 +135,10 @@ func removeUserHookEntries(claudeRoot string, pairs []string) error {
 	if err := json.Unmarshal(raw, &full); err != nil {
 		return err
 	}
-	var hooks map[string][]hookGroup
+	// Keep opaque fields (if, timeout, async, prompt, etc.) through the
+	// rewrite. The typed registration probe only understands command hooks.
+	type group map[string]json.RawMessage
+	var hooks map[string][]group
 	if err := json.Unmarshal(full["hooks"], &hooks); err != nil {
 		return err
 	}
@@ -118,24 +147,37 @@ func removeUserHookEntries(claudeRoot string, pairs []string) error {
 		want[p] = true
 	}
 	for event, groups := range hooks {
-		var newGroups []hookGroup
+		newGroups := groups[:0]
 		for _, g := range groups {
-			var kept []hookEntry
-			for _, h := range g.Hooks {
-				if want[event+"/"+filepath.Base(h.Command)] {
+			var entries []json.RawMessage
+			if err := json.Unmarshal(g["hooks"], &entries); err != nil {
+				return err
+			}
+			kept := entries[:0]
+			for _, entry := range entries {
+				var h hookEntry
+				if err := json.Unmarshal(entry, &h); err != nil {
+					return err
+				}
+				if !want[event+"/"+ediktHookBase(h, filepath.Dir(claudeRoot))] {
+					kept = append(kept, entry)
+				}
+			}
+			if len(kept) != len(entries) {
+				if len(kept) == 0 {
 					continue
 				}
-				kept = append(kept, h)
+				g["hooks"], err = json.Marshal(kept)
+				if err != nil {
+					return err
+				}
 			}
-			if len(kept) > 0 {
-				g.Hooks = kept
-				newGroups = append(newGroups, g)
-			}
+			newGroups = append(newGroups, g)
 		}
-		if len(newGroups) > 0 {
-			hooks[event] = newGroups
-		} else {
+		if len(newGroups) == 0 && len(groups) > 0 {
 			delete(hooks, event)
+		} else {
+			hooks[event] = newGroups
 		}
 	}
 	enc, err := json.Marshal(hooks)
@@ -147,7 +189,7 @@ func removeUserHookEntries(claudeRoot string, pairs []string) error {
 	if err != nil {
 		return err
 	}
-	if err := os.WriteFile(path+".bak", raw, 0o644); err != nil {
+	if err := os.WriteFile(path+".bak", raw, 0o600); err != nil {
 		return err
 	}
 	return os.WriteFile(path, append(out, '\n'), 0o644)

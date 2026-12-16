@@ -17,8 +17,13 @@ import (
 // keep their historical hardcoded "docs/..." defaults for compat — fixing
 // those to derive from Base is a separate behavioral change.
 type ediktConfig struct {
-	Base  string `yaml:"base"`
-	Paths struct {
+	Base string `yaml:"base"`
+	// Keep rules opaque: malformed optional rules must not break path loading.
+	Rules         yaml.Node `yaml:"rules"`
+	platformsNode yaml.Node
+	agentsMDNode  yaml.Node
+	codexNode     yaml.Node
+	Paths         struct {
 		Decisions   string `yaml:"decisions"`
 		Invariants  string `yaml:"invariants"`
 		Guidelines  string `yaml:"guidelines"`
@@ -59,13 +64,27 @@ func GovernanceDirs(root string) []string {
 	return []string{cfg.Paths.Decisions, cfg.Paths.Invariants, cfg.Paths.Guidelines}
 }
 
-func loadConfig(root string) (ediktConfig, error) {
+// GovernanceDirsFromConfig resolves the same directory defaults from supplied
+// config bytes. Malformed config is returned to the caller, never defaulted.
+func GovernanceDirsFromConfig(data []byte) ([]string, error) {
+	cfg, err := configBytes(data, defaultConfig())
+	if err != nil {
+		return nil, err
+	}
+	return []string{cfg.Paths.Decisions, cfg.Paths.Invariants, cfg.Paths.Guidelines}, nil
+}
+
+func defaultConfig() ediktConfig {
 	var cfg ediktConfig
 	cfg.Base = "docs"
 	cfg.Paths.Decisions = "docs/architecture/decisions"
 	cfg.Paths.Invariants = "docs/architecture/invariants"
 	cfg.Paths.Guidelines = "docs/guidelines"
+	return cfg
+}
 
+func loadConfig(root string) (ediktConfig, error) {
+	cfg := defaultConfig()
 	data, err := os.ReadFile(filepath.Join(root, ".edikt", "config.yaml"))
 	if err != nil {
 		if os.IsNotExist(err) {
@@ -74,9 +93,17 @@ func loadConfig(root string) (ediktConfig, error) {
 		}
 		return cfg, err
 	}
+	return configBytes(data, cfg)
+}
+
+func configBytes(data []byte, cfg ediktConfig) (ediktConfig, error) {
 	var raw struct {
-		Base  string `yaml:"base"`
-		Paths struct {
+		Base      string    `yaml:"base"`
+		Rules     yaml.Node `yaml:"rules"`
+		Platforms yaml.Node `yaml:"platforms"`
+		AgentsMD  yaml.Node `yaml:"agents_md"`
+		Codex     yaml.Node `yaml:"codex"`
+		Paths     struct {
 			Decisions   string `yaml:"decisions"`
 			Invariants  string `yaml:"invariants"`
 			Guidelines  string `yaml:"guidelines"`
@@ -92,6 +119,10 @@ func loadConfig(root string) (ediktConfig, error) {
 	if err := yaml.Unmarshal(data, &raw); err != nil {
 		return cfg, err
 	}
+	cfg.Rules = raw.Rules
+	cfg.platformsNode = raw.Platforms
+	cfg.agentsMDNode = raw.AgentsMD
+	cfg.codexNode = raw.Codex
 	if raw.Base != "" {
 		cfg.Base = raw.Base
 	}

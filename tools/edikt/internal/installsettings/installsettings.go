@@ -17,12 +17,14 @@
 package installsettings
 
 import (
+	"bytes"
 	"crypto/sha256"
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"reflect"
 	"regexp"
 	"sort"
 	"strings"
@@ -44,10 +46,16 @@ type Options struct {
 	// HookDir is the raw EDIKT_HOOK_DIR value to substitute into the
 	// template. Validated against hookDirAllowlist before use.
 	HookDir string
-	// Force overwrites a settings.json that carries entries the template
+	// UserScope installs permissions and statusLine without adding hooks.
+	// Only project settings get the template's hook registrations.
+	UserScope bool
+	// Force overwrites project hooks that carry entries the template
 	// does not produce. Without it, Write refuses rather than destroying a
 	// user's own hooks — see NonTemplateEntriesError.
 	Force bool
+	// OverwritePermissions explicitly authorizes replacing a permissions
+	// block that differs from its recorded hash. Force does not bypass this.
+	OverwritePermissions bool
 	// BackupHome overrides $HOME for the one-shot pre-v0.6.0 backup. Tests
 	// set this to an isolated tmp dir; production callers leave it empty
 	// and os.Getenv("HOME") is used, matching install.sh:826's literal
@@ -166,11 +174,8 @@ func jsonStringFragment(s string) string {
 }
 
 // NonTemplateEntriesError reports that the settings.json on disk carries
-// hook entries the template does not produce — a user's own hooks, or another
-// tool's. `install settings` is a WHOLESALE overwrite, so proceeding would
-// delete them silently. bok round 2 (D83 a) reached for plain
-// `install settings` as the natural recovery from a broken settings file;
-// the recovery would have destroyed every user-added hook.
+// project hook entries the template does not produce. Replacing the hooks
+// block would discard them.
 type NonTemplateEntriesError struct {
 	Path    string
 	Entries []string
@@ -179,59 +184,103 @@ type NonTemplateEntriesError struct {
 func (e *NonTemplateEntriesError) Error() string {
 	return fmt.Sprintf(
 		"%s carries %d hook entr(y/ies) this template does not produce: %s.\n"+
-			"`install settings` REPLACES the whole file, so those would be lost.\n"+
-			"  to fix the two mechanical defects in place, leaving everything else alone: edikt install settings --repair\n"+
-			"  to overwrite anyway, having read what is above: edikt install settings --force",
+			"`install settings` REPLACES the project hooks block, so those would be lost.\n"+
+			"  to fix known mechanical defects in place, leaving everything else alone: edikt install settings --repair --project\n"+
+			"  to overwrite anyway, with the same project install environment: edikt install settings --force",
 		e.Path, len(e.Entries), strings.Join(e.Entries, ", "))
 }
 
-// hookCommands returns every hook command string in a parsed settings map,
-// as "<Event>: <command>". The shape is settings.hooks.<Event>[].hooks[].command;
-// anything that does not match is ignored rather than guessed at.
-func hookCommands(parsed map[string]interface{}) []string {
-	var out []string
-	hooks, _ := parsed["hooks"].(map[string]interface{})
-	for event, groups := range hooks {
-		list, _ := groups.([]interface{})
-		for _, g := range list {
-			gm, _ := g.(map[string]interface{})
-			inner, _ := gm["hooks"].([]interface{})
-			for _, h := range inner {
-				hm, _ := h.(map[string]interface{})
-				if cmdStr, ok := hm["command"].(string); ok {
-					out = append(out, event+": "+cmdStr)
+// A selector applies to the whole group. Compare the entire JSON object,
+// including custom fields, even if every command basename matches.
+func extraHookGroups(existing, replacement map[string]any) []string {
+	old, ok := existing["hooks"].(map[string]any)
+	if !ok && existing["hooks"] != nil {
+		return []string{"unrecognized hooks block"}
+	}
+	fresh, _ := replacement["hooks"].(map[string]any)
+	var extra []string
+	for event, value := range old {
+		groups, ok := value.([]any)
+		if !ok {
+			extra = append(extra, event+": unrecognized hook group")
+			continue
+		}
+		available := map[string]int{}
+		wanted, _ := fresh[event].([]any)
+		for _, group := range wanted {
+			data, _ := json.Marshal(group)
+			available[string(data)]++
+		}
+		for _, group := range groups {
+			data, _ := json.Marshal(group)
+			if available[string(data)] > 0 {
+				available[string(data)]--
+				continue
+			}
+			label := "custom hook group"
+			g, _ := group.(map[string]any)
+			entries, _ := g["hooks"].([]any)
+			if len(entries) > 0 {
+				h, _ := entries[0].(map[string]any)
+				if cmd, ok := h["command"].(string); ok {
+					label = cmd
 				}
 			}
+			extra = append(extra, event+": "+label)
 		}
 	}
-	sort.Strings(out)
-	return out
+	sort.Strings(extra)
+	return extra
 }
 
-// nonTemplateEntries returns the hook entries present on disk that the
-// template does not produce. An unreadable or unparseable existing file
-// yields none: this check exists to protect content it can SEE, and a file
-// it cannot read is the install path's own problem, not this one's.
-func nonTemplateEntries(settingsPath string, fromTemplate map[string]interface{}) []string {
-	raw, err := os.ReadFile(settingsPath) //nolint:gosec // operator-supplied path
+// mergeSettings preserves unmanaged keys at both scopes. A global install
+// never creates hooks, even when run from a project. Existing user hooks
+// stay in place until the operator consents to cleanup in doctor.
+func mergeSettings(opts Options, replacement map[string]any) error {
+	if opts.UserScope {
+		delete(replacement, "hooks")
+	}
+	raw, err := os.ReadFile(opts.SettingsPath)
+	if os.IsNotExist(err) {
+		return nil
+	}
 	if err != nil {
-		return nil
+		return fmt.Errorf("reading %s: %w", opts.SettingsPath, err)
 	}
-	var existing map[string]interface{}
-	if err := json.Unmarshal(raw, &existing); err != nil {
-		return nil
+	var existing map[string]any
+	decoder := json.NewDecoder(bytes.NewReader(raw))
+	decoder.UseNumber() // preserve opaque, possibly large user values exactly
+	if !json.Valid(raw) || decoder.Decode(&existing) != nil || existing == nil {
+		return &ValidationError{Msg: fmt.Sprintf("%s must contain a JSON object; nothing was changed", opts.SettingsPath)}
 	}
-	want := map[string]bool{}
-	for _, c := range hookCommands(fromTemplate) {
-		want[c] = true
-	}
-	var extra []string
-	for _, c := range hookCommands(existing) {
-		if !want[c] {
-			extra = append(extra, c)
+	// The 0.9.1 installer registered these hooks. Only retire an exact
+	// generated group. A matcher, extra field, different directory or
+	// additional command still requires the ordinary overwrite decision.
+	hooks, _ := existing["hooks"].(map[string]any)
+	for event, file := range map[string]string{
+		"WorktreeCreate": "worktree-create.sh",
+		"WorktreeRemove": "worktree-remove.sh",
+	} {
+		generated := []any{map[string]any{"hooks": []any{map[string]any{
+			"type": "command", "command": opts.HookDir + "/" + file,
+		}}}}
+		if reflect.DeepEqual(hooks[event], generated) {
+			delete(hooks, event)
 		}
 	}
-	return extra
+	for key, value := range existing {
+		if key != "permissions" && (key != "hooks" || opts.UserScope) {
+			replacement[key] = value
+		}
+	}
+	if opts.UserScope || opts.Force {
+		return nil
+	}
+	extra := extraHookGroups(existing, replacement)
+	if len(extra) > 0 {
+		return &NonTemplateEntriesError{Path: opts.SettingsPath, Entries: extra}
+	}
+	return nil
 }
 
 // Write performs the full FR-009 sequence: validate EDIKT_HOOK_DIR, read
@@ -272,10 +321,24 @@ func Write(opts Options) (skipped bool, err error) {
 
 	// REFUSE BEFORE THE OVERWRITE, not after. Everything above this point is
 	// read-only, so a refusal here leaves the file exactly as it was.
-	if !opts.Force {
-		if extra := nonTemplateEntries(opts.SettingsPath, parsed); len(extra) > 0 {
-			return false, &NonTemplateEntriesError{Path: opts.SettingsPath, Entries: extra}
+	// Always load the complete record, including with explicit overwrite or a
+	// missing destination: neither permits discarding other targets' entries.
+	state, err := readManagedSidecar(opts.SidecarPath)
+	if err != nil {
+		return false, err
+	}
+	dest, err := resolvedSettingsPath(opts.SettingsPath)
+	if err != nil {
+		return false, err
+	}
+	keys := state.matchingKeys(dest)
+	if !opts.OverwritePermissions {
+		if err := checkPermissionsIntegrity(opts, parsed, state, keys); err != nil {
+			return false, err
 		}
+	}
+	if err := mergeSettings(opts, parsed); err != nil {
+		return false, err
 	}
 
 	if err := backupPreV060(opts.SettingsPath, opts.BackupHome); err != nil {
@@ -291,11 +354,17 @@ func Write(opts Options) (skipped bool, err error) {
 	}
 	encoded = append(encoded, '\n')
 
-	if err := atomicWrite(opts.SettingsPath, encoded, 0o644); err != nil {
+	// Follow a settings symlink into a dotfiles checkout rather than replacing
+	// the link. The writer and the record must refer to the same resolved file.
+	mode := os.FileMode(0o644)
+	if info, err := os.Stat(dest); err == nil {
+		mode = info.Mode().Perm() // retained profile keys may be private
+	}
+	if err := atomicWrite(dest, encoded, mode); err != nil {
 		return false, fmt.Errorf("writing %s: %w", opts.SettingsPath, err)
 	}
 
-	if err := writeManagedSidecar(opts.SettingsPath, opts.SidecarPath, parsed); err != nil {
+	if err := state.write(opts.SidecarPath, dest, keys, parsed); err != nil {
 		return false, &FatalSidecarError{Err: err}
 	}
 
@@ -386,10 +455,8 @@ func backupPreV060(destPath, homeOverride string) error {
 	return nil
 }
 
-// managedSidecar is the on-disk shape of settings-managed.json — field
-// names and semantics carried over verbatim from the python implementation
-// (install.sh:930-936) so an existing sidecar written by the old installer
-// is still a valid instance of this struct.
+// managedSidecar is one target's baseline, also the legacy single-entry
+// on-disk shape. Field meanings and permission hashing remain unchanged.
 type managedSidecar struct {
 	SettingsPath    string   `json:"settings_path"`
 	ManagedKeys     []string `json:"managed_keys"`
@@ -400,38 +467,66 @@ type managedSidecar struct {
 
 // writeManagedSidecar computes sha256 over the canonicalized `permissions`
 // key and writes the sidecar 0600. Go's json.Marshal sorts map keys at
-// every nesting level, which is the equivalent of Python's
-// json.dumps(..., sort_keys=True) — Go map iteration order is randomized
-// per-process, so this sort (not iteration order) is the only source of
-// the hash's determinism.
+// every nesting level. This is compact JSON; the old Python writer used
+// spaced separators, accepted separately by recordMatches. Go map iteration
+// order is randomized, so sorted keys make the hash deterministic.
 func writeManagedSidecar(settingsPath, sidecarPath string, data map[string]interface{}) error {
+	state, err := readManagedSidecar(sidecarPath)
+	if err != nil {
+		return err
+	}
+	key, err := resolvedSettingsPath(settingsPath)
+	if err != nil {
+		return err
+	}
+	return state.write(sidecarPath, key, state.matchingKeys(key), data)
+}
+
+// write uses the state and alias set validated before the settings write.
+// Only the operator-selected resolved target supplies a new entry path.
+func (state managedSidecarFile) write(sidecarPath, key string, aliases []string, data map[string]interface{}) error {
+	hash, err := permissionsHash(data)
+	if err != nil {
+		return err
+	}
+
+	entry := managedSidecar{
+		SettingsPath:    key,
+		ManagedKeys:     []string{"permissions"},
+		ManagedHash:     hash,
+		SentinelVersion: 1,
+		InstalledAt:     time.Now().UTC().Format("2006-01-02T15:04:05Z"),
+	}
+	raw, err := json.MarshalIndent(entry, "    ", "  ")
+	if err != nil {
+		return fmt.Errorf("encoding managed entry: %w", err)
+	}
+	for _, alias := range aliases {
+		delete(state.Entries, alias)
+	}
+	state.Entries[key] = raw
+	encoded, err := state.encode()
+	if err != nil {
+		return fmt.Errorf("encoding sidecar: %w", err)
+	}
+	if err := atomicWrite(sidecarPath, encoded, 0o600); err != nil {
+		return err
+	}
+	return os.Chmod(sidecarPath, 0o600)
+}
+
+func permissionsHash(data map[string]interface{}) (string, error) {
 	managed := map[string]interface{}{}
 	if perms, ok := data["permissions"]; ok {
 		managed["permissions"] = perms
 	}
 	canonical, err := json.Marshal(managed)
 	if err != nil {
-		return fmt.Errorf("canonicalizing managed keys: %w", err)
+		return "", fmt.Errorf("canonicalizing managed keys: %w", err)
 	}
 	sum := sha256.Sum256(canonical)
 
-	sidecar := managedSidecar{
-		SettingsPath:    settingsPath,
-		ManagedKeys:     []string{"permissions"},
-		ManagedHash:     hex.EncodeToString(sum[:]),
-		SentinelVersion: 1,
-		InstalledAt:     time.Now().UTC().Format("2006-01-02T15:04:05Z"),
-	}
-	encoded, err := json.MarshalIndent(sidecar, "", "  ")
-	if err != nil {
-		return fmt.Errorf("encoding sidecar: %w", err)
-	}
-	encoded = append(encoded, '\n')
-
-	if err := atomicWrite(sidecarPath, encoded, 0o600); err != nil {
-		return err
-	}
-	return os.Chmod(sidecarPath, 0o600)
+	return hex.EncodeToString(sum[:]), nil
 }
 
 // CapabilityProbe reports whether the binary at path supports

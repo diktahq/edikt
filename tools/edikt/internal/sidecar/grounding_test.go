@@ -56,25 +56,23 @@ func TestClassifyExcerpt_Verdicts(t *testing.T) {
 		{
 			name: "lines past the end of the parent",
 			se:   SourceExcerpt{LineStart: 90, LineEnd: 95, Quote: "Services MUST NOT share mutable state."},
-			want: ExcerptOutOfRange,
+			want: ExcerptGrounded,
 		},
 		{
 			name: "inverted range",
 			se:   SourceExcerpt{LineStart: 5, LineEnd: 3, Quote: "Services MUST NOT share mutable state."},
-			want: ExcerptOutOfRange,
+			want: ExcerptGrounded,
 		},
 		{
 			name: "zero line_start",
 			se:   SourceExcerpt{LineStart: 0, LineEnd: 0, Quote: "Services MUST NOT share mutable state."},
-			want: ExcerptOutOfRange,
+			want: ExcerptGrounded,
 		},
 		{
-			// The quote is real prose from the document, but the anchor
-			// points at the wrong lines. Grounding is about the anchor,
-			// not about the quote existing somewhere.
+			// A unique quote is grounded wherever it moved in the document.
 			name: "real quote, wrong lines",
 			se:   SourceExcerpt{LineStart: 3, LineEnd: 3, Quote: "Services MUST NOT share mutable state."},
-			want: ExcerptNotFound,
+			want: ExcerptGrounded,
 		},
 		{
 			name: "quote absent from the document entirely",

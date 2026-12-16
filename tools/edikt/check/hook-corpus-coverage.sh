@@ -48,12 +48,12 @@ REGISTRY="${EDIKT_HOOK_REGISTRY:-$ROOT/templates/hooks/registry.yaml}"
 # (ADR-063 Decision §2, F-074, widened by SPEC-014's own review). Enumerated
 # because the property is about what a hook DOES, which no registry field
 # records.
-F074_HOOKS="worktree-create task-created event-log session-start session-end"
+F074_HOOKS="task-created event-log session-start session-end"
 
 # Events whose payload carries a path-shaped field, so F-041's spaced-path case
 # applies. Derived from the event, the only machine-readable fact about payload
 # shape available here.
-F041_EVENTS="PreToolUse PostToolUse FileChanged WorktreeCreate WorktreeRemove CwdChanged"
+F041_EVENTS="PreToolUse PostToolUse FileChanged CwdChanged"
 
 die() { echo "hook-corpus-coverage: $*" >&2; exit 2; }
 

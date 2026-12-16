@@ -71,7 +71,7 @@ The `## Rules` section is the source. Each bullet becomes a directive. Compile e
 
 This is intentional. If you can't phrase it as MUST/NEVER, it might not be a rule — it might be a preference that belongs in a comment, not in governance.
 
-Guidelines also generate reminders and verification checklist items, the same as ADRs and Invariant Records.
+Guidelines also generate reminders and verification items in sidecars, the same as ADRs and Invariant Records. Topic files and skill packages carry reminders only where they add to a rule; verification items stay in sidecars.
 
 ## Commands
 

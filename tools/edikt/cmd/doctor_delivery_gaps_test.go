@@ -111,6 +111,60 @@ func TestDeliveryGaps_FiresOnAcceptedArtifactWithoutSidecar(t *testing.T) {
 	}
 }
 
+// CONTROL 3's recorded exception — a migration-skip marker removes the ERROR,
+// but the accepted artifact that governs nothing must remain visible. The
+// same prose without the marker must still fire at the original severity.
+func TestDeliveryGaps_AcceptedWithoutSidecarMigrationSkip(t *testing.T) {
+	const artifact = "docs/architecture/decisions/ADR-009-invariant-record-terminology.md"
+	const reason = "documents the v0.4.3 invariant-record convention; the bundled sentinel block predates the v0.5.x source_hash/topic/signals shape and is intentionally not lifted"
+	const body = "# ADR-009: Invariant Record Terminology\n\n**Status:** Accepted\n\n## Decision\n\nSomething.\n"
+	for _, tc := range []struct {
+		name   string
+		marker string
+	}{
+		{"recorded_skip", "<!-- edikt:migration:skip reason=\"" + reason + "\" -->\n\n"},
+		{"no_marker", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := gapProject(t)
+			write(t, root, artifact, tc.marker+body)
+
+			var buf bytes.Buffer
+			errs, warns, ran := runDeliveryGapsCheck(root, &buf)
+			out := buf.String()
+			if !ran {
+				t.Fatal("check did not run on a compiled project")
+			}
+			if tc.marker != "" {
+				if errs != 0 || warns != 0 || strings.Contains(out, "ERROR:") {
+					t.Errorf("a recorded migration skip must count as neither error nor warning; got %d/%d:\n%s", errs, warns, out)
+				}
+				want := "    skipped: " + artifact + " — accepted, has no sidecar; skipped by recorded marker (" + reason + "); governs nothing\n"
+				if !strings.Contains(out, want) {
+					t.Errorf("the skip must name the accepted artifact, missing sidecar, recorded reason and consequence on its own line:\n%s", out)
+				}
+				return
+			}
+			if errs != 1 || warns != 0 {
+				t.Errorf("an accepted artifact without a marker must count as 1 error, 0 warnings; got %d/%d:\n%s", errs, warns, out)
+			}
+			for _, want := range []string{
+				"    🔴 ERROR: 1 accepted artifact(s) have no sidecar\n",
+				"           " + artifact + "\n",
+				"it is accepted and governs nothing",
+				"run: /edikt:adr:compile",
+			} {
+				if !strings.Contains(out, want) {
+					t.Errorf("unmarked artifact finding must contain %q:\n%s", want, out)
+				}
+			}
+			if strings.Contains(out, "skipped:") {
+				t.Errorf("an unmarked artifact must not be reported as skipped:\n%s", out)
+			}
+		})
+	}
+}
+
 // AC-3.4's OTHER half. TestDeliveryGaps_FiresOnAcceptedArtifactWithoutSidecar
 // proves the check FIRES and that a proposed artifact is not counted. It says
 // nothing about the two words the criterion actually turns on: the finding is

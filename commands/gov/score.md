@@ -17,7 +17,7 @@ Score the overall quality of the compiled governance output. Measures context bu
 
 Designed for CI integration and periodic governance health checks.
 
-CRITICAL: This command reads the compiled output — it does NOT score source documents. Run `/edikt:invariant:review` or `/edikt:adr:review` for per-artifact scoring. This command gives the aggregate view.
+CRITICAL: This command scores compiled directives and counts reminders and verification items from active sidecars; it does not score source prose. Run `/edikt:invariant:review` or `/edikt:adr:review` for per-artifact scoring. This command gives the aggregate view.
 
 ## Arguments
 
@@ -105,7 +105,7 @@ Apply a quality penalty for any manual_directive that lacks a `(ref: …)` tag �
 
 ### 5. Check Reminders and Checklist
 
-Count items in `## Reminders` and `## Verification Checklist` sections.
+Count items in the active sidecars under the configured governance directories: `reminders:` and `verification:` arrays. Writer surfaces omit verification items and reminders that restate a rule, so rendered sections are not the source for these counts.
 - 0 reminders → flag: "No reminders. Run /edikt:invariant:compile and /edikt:adr:compile to generate."
 - 0 checklist items → flag: "No verification checklist."
 - >10 reminders → flag: "Too many reminders. Cap at 10 for focus."
@@ -209,4 +209,4 @@ Next: Run /edikt:gov:review to review language quality, or /edikt:invariant:revi
 
 ---
 
-REMEMBER: This command scores the COMPILED output, not source documents. It answers: "How well will Claude follow our governance?" Run per-artifact reviews for source quality. Run this for the aggregate picture. Designed for CI — the `--json` output can be parsed by any CI tool.
+REMEMBER: This command scores compiled directives and counts reminders and verification items from active sidecars, not source prose. It answers: "How well will Claude follow our governance?" Run per-artifact reviews for source quality. Run this for the aggregate picture. Designed for CI — the `--json` output can be parsed by any CI tool.

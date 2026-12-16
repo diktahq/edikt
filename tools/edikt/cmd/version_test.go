@@ -37,3 +37,14 @@ func TestVersion(t *testing.T) {
 		t.Errorf("version output should contain a semver dot, got: %q", buf)
 	}
 }
+
+func TestVersionNoPayloadStreams(t *testing.T) {
+	root := t.TempDir()
+	t.Setenv("EDIKT_ROOT", root)
+	t.Setenv("HOME", t.TempDir())
+	t.Setenv("CLAUDE_HOME", filepath.Join(root, "claude"))
+	stdout, stderr, err := runCmdSplit(t, "version")
+	if err != nil || stdout != "" || stderr != "no version installed\n" {
+		t.Errorf("empty payload: stdout=%q stderr=%q err=%v; want stdout empty, sentinel on stderr, exit 0", stdout, stderr, err)
+	}
+}

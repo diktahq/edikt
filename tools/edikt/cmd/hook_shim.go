@@ -138,6 +138,9 @@ its shipped bytes diffed against this run's fresh render, and a mismatch
 			var divergent []string
 			hooksDir := filepath.Dir(registryPath)
 			for _, r := range f.Hooks {
+				if r.Command != "" {
+					continue
+				}
 				event, has := r.EventName()
 				if !has {
 					continue // class: library — never rendered, never a shim
@@ -328,7 +331,13 @@ func loadRegistryRows() ([]hook.Row, error) {
 	if err != nil {
 		return nil, err
 	}
-	return f.Hooks, nil
+	var rows []hook.Row
+	for _, r := range f.Hooks {
+		if r.File != "" {
+			rows = append(rows, r)
+		}
+	}
+	return rows, nil
 }
 
 // eventOf returns a row's event, or "" when it has none. Used only to build the

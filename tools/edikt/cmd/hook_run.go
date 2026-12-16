@@ -14,11 +14,15 @@ package cmd
 // internal/hook, where it is unit-testable without a process.
 
 import (
+	"fmt"
+
 	"github.com/diktahq/edikt/tools/edikt/internal/hook"
+	"github.com/diktahq/edikt/tools/edikt/internal/hook/adapter"
 	"github.com/spf13/cobra"
 )
 
 func newHookRunCmd() *cobra.Command {
+	var host string
 	var event string
 	var step int
 	var statePath string
@@ -47,12 +51,17 @@ diagnostic and a distinctly-typed journal record, and both 'edikt hook report'
 and 'edikt doctor' count them as invocations where governance DID NOT RUN.`,
 		Args: cobra.ExactArgs(1),
 		RunE: func(cmd *cobra.Command, args []string) error {
+			if !adapter.ValidHost(host) {
+				return fmt.Errorf("unsupported hook host %q", host)
+			}
 			code := hook.Dispatch(hook.Options{
-				Name:   args[0],
-				Event:  event,
-				Stdin:  cmd.InOrStdin(),
-				Stdout: cmd.OutOrStdout(),
-				Stderr: cmd.ErrOrStderr(),
+				Version: Version,
+				Name:    args[0],
+				Host:    host,
+				Event:   event,
+				Stdin:   cmd.InOrStdin(),
+				Stdout:  cmd.OutOrStdout(),
+				Stderr:  cmd.ErrOrStderr(),
 				Step: &hook.StepArgs{
 					Step:              step,
 					StatePath:         statePath,
@@ -72,6 +81,7 @@ and 'edikt doctor' count them as invocations where governance DID NOT RUN.`,
 			return nil
 		},
 	}
+	cmd.Flags().StringVar(&host, "host", adapter.DefaultHost, "hook protocol host")
 	cmd.Flags().StringVar(&event, "event", "",
 		"lifecycle event this shim was generated for; used only when the payload does not name one")
 

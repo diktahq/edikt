@@ -104,6 +104,10 @@ After writing or editing any file, run the appropriate formatter before proceedi
 Run the formatter immediately after each Write or Edit tool call. Skip silently if the formatter is not installed.
 <!-- /edikt:stack -->
 
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
+
 ---
 
 REMEMBER: Every error path is as important as the happy path. The code that handles failures is the code that determines whether an incident is a 2-minute fix or a 2-hour outage.

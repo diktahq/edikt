@@ -124,6 +124,40 @@ func TestRejectedOptions_PassesWithProhibitions(t *testing.T) {
 	}
 }
 
+func TestRejectedOptions_SuppressedProhibitionCoverage(t *testing.T) {
+	const prohibition = "MUST NOT use option B — superseded by ADR-099-test."
+	for _, tc := range []struct {
+		name       string
+		suppressed string
+		wantWarns  int
+	}{
+		{name: "only prohibition suppressed", suppressed: prohibition, wantWarns: 1},
+		{name: "active prohibition", wantWarns: 0},
+		{name: "suppression must match exactly", suppressed: prohibition + " ", wantWarns: 0},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			root := scaffoldRejectedOptionsProject(t)
+			content := sidecarWithCoverage("RELPATH", 1, 0, 0)
+			if tc.suppressed != "" {
+				content += "suppressed_prohibitions:\n  - \"" + tc.suppressed + "\"\n"
+			}
+			writeRejectedOptionsFixture(t, root, adrWithOptions(3, "letter"), content)
+
+			var buf bytes.Buffer
+			warns, ran := runRejectedOptionsCheck(root, &buf)
+			if !ran {
+				t.Fatal("expected ran=true")
+			}
+			if warns != tc.wantWarns {
+				t.Fatalf("expected %d warns; got %d:\n%s", tc.wantWarns, warns, buf.String())
+			}
+			if tc.wantWarns > 0 && !strings.Contains(buf.String(), "WARN:") {
+				t.Fatalf("expected WARN in output; got:\n%s", buf.String())
+			}
+		})
+	}
+}
+
 func TestRejectedOptions_PassesWithManualMustNot(t *testing.T) {
 	root := scaffoldRejectedOptionsProject(t)
 	writeRejectedOptionsFixture(t, root,

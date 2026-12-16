@@ -228,6 +228,14 @@
       },
       "description": "Auto-directives the user rejected. Subtracted from directives[] at gov:compile time. Never overwritten by sidecar-extractor."
     },
+    "suppressed_prohibitions": {
+      "type": "array",
+      "items": {
+        "type": "string",
+        "minLength": 1
+      },
+      "description": "User-rejected prohibitions, matched by exact text. Subtracted from prohibitions[] at compile time. Preserved across sidecar regenerations; absent means no prohibition suppressions."
+    },
     "reminders": {
       "type": "array",
       "items": {

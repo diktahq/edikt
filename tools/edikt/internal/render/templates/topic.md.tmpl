@@ -16,9 +16,8 @@ _fingerprint: "{{ .Fingerprint }}"
 
 # {{ title .Name }}
 
-{{ if .Description }}> {{ .Description }}
-{{ else }}> _(no approved topic description — run `/edikt:sidecar:approve --kind topic-description {{ .Name }}`)_
-{{ end }}
+> {{ .Description }}
+
 [edikt:directives:start]: #
 {{ range .DirectiveLines }}- {{ . }}
 {{ end -}}
@@ -43,10 +42,4 @@ _fingerprint: "{{ .Fingerprint }}"
 Before acting, check the relevant constraint.
 
 {{ range .Reminders }}- {{ . }}
-{{ end }}{{ end }}{{ if .Verification }}
-## Verification Checklist
-
-Before finishing, verify each item. If any fails, fix before submitting.
-
-{{ range .Verification }}- {{ . }}
 {{ end }}{{ end }}

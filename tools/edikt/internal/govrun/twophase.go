@@ -10,6 +10,8 @@ import (
 	"syscall"
 	"time"
 
+	"github.com/diktahq/edikt/tools/edikt/internal/agentsmd"
+	"github.com/diktahq/edikt/tools/edikt/internal/codexhooks"
 	"github.com/diktahq/edikt/tools/edikt/internal/contradiction"
 	"github.com/diktahq/edikt/tools/edikt/internal/idvalidate"
 	"github.com/diktahq/edikt/tools/edikt/internal/migrate"
@@ -330,7 +332,41 @@ func RunTwoPhase(opts TwoPhaseOptions, clk model.Clock) (*TwoPhaseResult, error)
 	if err != nil {
 		return nil, err
 	}
+	codexEnabled, blockCap, hooksEnabled, err := cfg.validateCodexConfig()
+	if err != nil {
+		return nil, err
+	}
+	hooksEnabled = codexEnabled && hooksEnabled
+	reviewRoute, err := compileReviewRoute(cfg, codexEnabled)
+	if err != nil {
+		return nil, err
+	}
+	hooksRoot, err := filepath.Abs(opts.ProjectRoot)
+	if err != nil {
+		return nil, err
+	}
 	dirs := []string{cfg.Paths.Decisions, cfg.Paths.Invariants, cfg.Paths.Guidelines}
+
+	// Preflight before even the compile lock creates a state file. The same
+	// selected core feeds both targets; invalid output cannot partially compile.
+	skills, err := codexSkills()
+	if err != nil {
+		return nil, err
+	}
+	if !opts.CheckOnly {
+		preview, err := sidecar.Discover(opts.ProjectRoot, dirs)
+		if err != nil {
+			return nil, fmt.Errorf("discover sidecars: %w", err)
+		}
+		core, err := codexCore(preview)
+		if err != nil {
+			return nil, err
+		}
+		// Only validation is needed here; source repair can change the final plan.
+		if _, err := agentsmd.PrepareOutputs(opts.ProjectRoot, core, blockCap, codexEnabled, skills, hooksEnabled); err != nil {
+			return nil, err
+		}
+	}
 
 	release, err := acquireCompileLock(opts.ProjectRoot, opts.NoWait, opts.Stderr)
 	if err != nil {
@@ -338,9 +374,34 @@ func RunTwoPhase(opts TwoPhaseOptions, clk model.Clock) (*TwoPhaseResult, error)
 	}
 	defer release()
 
+	// Validate ownership under the compile lock before any output writes.
+	// Check is read-only; Compile repeats it when reconciling the files.
+	if _, err := codexhooks.Check(hooksRoot, hooksEnabled); err != nil {
+		return nil, err
+	}
+	if _, err := codexhooks.CheckReviewerAgent(hooksRoot, reviewRoute); err != nil {
+		return nil, err
+	}
+	if hooksEnabled && !opts.CheckOnly {
+		if _, err := codexhooks.IntegrityPath(hooksRoot); err != nil {
+			return nil, fmt.Errorf("resolve protected-output state: %w", err)
+		}
+	}
+
 	pairs, err := sidecar.Discover(opts.ProjectRoot, dirs)
 	if err != nil {
 		return nil, fmt.Errorf("discover sidecars: %w", err)
+	}
+
+	if !opts.CheckOnly {
+		// Reload under the lock before any source repair or state writer runs.
+		core, err := codexCore(pairs)
+		if err != nil {
+			return nil, err
+		}
+		if _, err := agentsmd.PrepareOutputs(opts.ProjectRoot, core, blockCap, codexEnabled, skills, hooksEnabled); err != nil {
+			return nil, err
+		}
 	}
 
 	res := &TwoPhaseResult{}
@@ -426,6 +487,33 @@ func RunTwoPhase(opts TwoPhaseOptions, clk model.Clock) (*TwoPhaseResult, error)
 			fmt.Fprintf(opts.Stderr, "  bootstrap: %s — no sidecar, extracting from prose\n", p.ArtifactID)
 			continue
 		}
+		if findings := sidecar.CheckRuleIDs(p.Sidecar); len(findings) > 0 {
+			if opts.CheckOnly {
+				for _, finding := range findings {
+					loadErrs = append(loadErrs, fmt.Sprintf("  %s: %s", p.ArtifactID, finding))
+				}
+			} else {
+				raw, err := os.ReadFile(p.SidecarPath)
+				if err != nil {
+					return res, err
+				}
+				out, changes, err := sidecar.RepairRuleIDs(raw)
+				if err != nil {
+					return res, fmt.Errorf("repair rule identities in %s: %w", p.ArtifactID, err)
+				}
+				if err := writeSourceSidecar(opts, p.SidecarPath, out); err != nil {
+					return res, err
+				}
+				fixed, err := sidecar.Load(p.SidecarPath)
+				if err != nil {
+					return res, err
+				}
+				*p.Sidecar = *fixed
+				for _, change := range changes {
+					fmt.Fprintln(opts.Stderr, change)
+				}
+			}
+		}
 		stale, reason, err := p.Sidecar.IsStale(opts.ProjectRoot)
 		if err != nil {
 			loadErrs = append(loadErrs, fmt.Sprintf("  %s: %v", p.SidecarPath, err))
@@ -505,6 +593,8 @@ func RunTwoPhase(opts TwoPhaseOptions, clk model.Clock) (*TwoPhaseResult, error)
 			fmt.Fprintf(opts.Stderr, "  stale: %s — %s\n", p.ArtifactID, reason)
 		}
 	}
+
+	reportRecordCompileHints(opts, pairs, res)
 
 	if len(loadErrs) > 0 {
 		fmt.Fprintln(opts.Stderr, "Sidecar errors:")
@@ -665,44 +755,30 @@ func RunTwoPhase(opts TwoPhaseOptions, clk model.Clock) (*TwoPhaseResult, error)
 	// silently. 165 index entries going dark with no line of output is the
 	// same class of event as them arriving with no line of output.
 	excludedByKind := map[string]int{}
+	register, err := phaseb.CollectRegister(pairs)
+	if err != nil {
+		return res, err
+	}
+	for _, diagnostic := range register.Diagnostics {
+		fmt.Fprintf(opts.Stderr, "  Register: %s\n", diagnostic)
+	}
+	var retiredPairs []sidecar.Pair
 	active := pairs[:0:0]
 	for _, p := range pairs {
 		if p.Skip {
 			excludedByKind[p.Kind]++
+			retiredPairs = append(retiredPairs, p)
 			continue
 		}
 		if excluded, reason := statusExcluded(p); excluded {
 			excludedByKind[p.Kind]++
+			retiredPairs = append(retiredPairs, p)
 			fmt.Fprintf(opts.Stderr, "  skip: %s — %s\n", p.ArtifactID, reason)
 			continue
 		}
 		active = append(active, p)
 	}
 	pairs = active
-
-	// BODY DRIFT — the second staleness signal (ADR-053).
-	//
-	// Reported for every active pair, in --check and in a full run alike, and
-	// named separately from anchor drift because the two demand different
-	// responses. Anchor drift means the sidecar is WRONG (a recorded quote no
-	// longer matches: directives claim support they have lost) and is urgent.
-	// Body drift means the sidecar may be INCOMPLETE (prose changed that
-	// extraction never saw) and calls for a regeneration.
-	//
-	// Body drift is NOT folded into the stale verdict and MUST NOT gate the
-	// run. Doing so would make every prose edit dispatch a full LLM
-	// re-extraction and collapse ADR-028's Phase A / Phase B separation. It is
-	// a report, and its remedy is a regeneration the operator chooses.
-	bodyResults := make([]sidecar.BodyDriftResult, 0, len(pairs))
-	for i := range pairs {
-		if pairs[i].Sidecar == nil {
-			continue
-		}
-		bodyResults = append(bodyResults,
-			pairs[i].Sidecar.CheckBodyDriftAgainstParent(opts.ProjectRoot, os.ReadFile))
-	}
-	bodySummary := sidecar.SummarizeBodyDrift(bodyResults)
-	res.BodyDrift = &bodySummary
 
 	if opts.CheckOnly {
 		// Emit a verdict line even when no stale sidecars were found —
@@ -726,7 +802,6 @@ func RunTwoPhase(opts TwoPhaseOptions, clk model.Clock) (*TwoPhaseResult, error)
 		if !opts.JSONMode {
 			fmt.Fprintf(opts.Stderr,
 				"edikt gov compile --check: anchor drift: %d stale (%d sidecar(s))\n", len(res.StaleSidecars), len(pairs))
-			fmt.Fprintf(opts.Stderr, "%s\n", bodySummary.ReportLine())
 			if len(res.Conflicts) == 0 {
 				fmt.Fprintln(opts.Stderr, "conflicts: none detected (same-topic, same-subject, opposing-modality pairs)")
 			} else {
@@ -768,6 +843,8 @@ func RunTwoPhase(opts TwoPhaseOptions, clk model.Clock) (*TwoPhaseResult, error)
 			checkDescriptions[topic] = entry.Description
 		}
 		drifts, ferr := phaseb.CheckRenderFreshness(opts.ProjectRoot, pairs, phaseb.Options{
+			RetiredPairs:      retiredPairs,
+			RecordDirs:        dirs,
 			CompiledAt:        clk.Now().Format(time.RFC3339),
 			CompilerVersion:   CompilerVersion,
 			Excluded:          excludedByKind,
@@ -781,6 +858,25 @@ func RunTwoPhase(opts TwoPhaseOptions, clk model.Clock) (*TwoPhaseResult, error)
 			fmt.Fprintln(opts.Stderr, "  A check that could not run is not a clean result.")
 			return res, fmt.Errorf("render freshness check failed to run: %w", ferr)
 		}
+		core, err := codexCore(append(append([]sidecar.Pair(nil), pairs...), retiredPairs...))
+		if err != nil {
+			return res, err
+		}
+		codexDrifts, err := agentsmd.Compare(opts.ProjectRoot, core, blockCap, codexEnabled, skills, hooksEnabled)
+		if err != nil {
+			return res, err
+		}
+		hooksDrifts, err := compareCodexHooks(opts.ProjectRoot, hooksEnabled)
+		if err != nil {
+			return res, err
+		}
+		drifts = append(drifts, codexDrifts...)
+		drifts = append(drifts, hooksDrifts...)
+		reviewerDrifts, err := compareReviewerAgent(opts.ProjectRoot, reviewRoute)
+		if err != nil {
+			return res, err
+		}
+		drifts = append(drifts, reviewerDrifts...)
 		res.RenderDrift = make([]string, 0, len(drifts))
 		for _, d := range drifts {
 			res.RenderDrift = append(res.RenderDrift, d.String())
@@ -976,7 +1072,23 @@ func RunTwoPhase(opts TwoPhaseOptions, clk model.Clock) (*TwoPhaseResult, error)
 	}
 	res.RegistryCoverage = &registryCoverage
 
+	// Source repair may have changed the core; validate the final render before
+	// the first write to either managed output tree.
+	core, err := codexCore(append(append([]sidecar.Pair(nil), pairs...), retiredPairs...))
+	if err != nil {
+		return res, err
+	}
+	codexOutputs, err := agentsmd.PrepareOutputs(opts.ProjectRoot, core, blockCap, codexEnabled, skills, hooksEnabled)
+	if err != nil {
+		return res, err
+	}
+	// RunTwoPhase does not expose IndexPath: the ambient core stays at the
+	// project's default location. A future caller exposing that option must
+	// validate the resolved path against codexhooks.validRelative before writes
+	// when hooks are enabled, because the integrity record requires local paths.
 	pbRes, err := phaseb.Merge(opts.ProjectRoot, pairs, phaseb.Options{
+		RetiredPairs:      retiredPairs,
+		RecordDirs:        dirs,
 		CompiledAt:        clk.Now().Format(time.RFC3339),
 		CompilerVersion:   CompilerVersion,
 		Excluded:          excludedByKind,
@@ -987,6 +1099,30 @@ func RunTwoPhase(opts TwoPhaseOptions, clk model.Clock) (*TwoPhaseResult, error)
 		return res, fmt.Errorf("phase B: %w", err)
 	}
 	res.PhaseB = pbRes
+	if err := codexOutputs.Write(); err != nil {
+		return res, err
+	}
+	if err := codexhooks.Compile(hooksRoot, hooksEnabled); err != nil {
+		return res, err
+	}
+	if err := codexhooks.CompileReviewerAgent(hooksRoot, reviewRoute); err != nil {
+		return res, err
+	}
+	if hooksEnabled {
+		protected := []string{codexhooks.HooksPath, codexhooks.MarkerPath, "AGENTS.md"}
+		if reviewRoute == "subagent" {
+			protected = append(protected, codexhooks.ReviewerAgentPath)
+		}
+		for _, skill := range skills {
+			protected = append(protected, ".agents/skills/"+skill.Name+"/SKILL.md")
+		}
+		for _, surface := range pbRes.Surfaces {
+			protected = append(protected, surface.Path)
+		}
+		if err := codexhooks.WriteIntegrity(hooksRoot, protected); err != nil {
+			return res, fmt.Errorf("record protected outputs: %w", err)
+		}
+	}
 
 	// In JSON mode the caller emits a single JSON object on stdout; the
 	// prose summary line is routed to stderr at a lower verbosity to avoid
@@ -994,6 +1130,9 @@ func RunTwoPhase(opts TwoPhaseOptions, clk model.Clock) (*TwoPhaseResult, error)
 	summaryOut := opts.Stdout
 	if opts.JSONMode {
 		summaryOut = opts.Stderr
+	}
+	if codexEnabled {
+		fmt.Fprintf(summaryOut, "AGENTS.md block: %d bytes of %d (agents_md.max_block_bytes)\n", codexOutputs.Block.BlockBytes, blockCap)
 	}
 	fmt.Fprintf(summaryOut, "Phase B — merged %d sidecar(s) into %d topic file(s) (%d rendered, %d unchanged), index %s\n",
 		len(pairs),

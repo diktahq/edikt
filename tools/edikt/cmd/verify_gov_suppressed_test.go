@@ -1,11 +1,61 @@
 package cmd
 
 import (
+	"os"
+	"path/filepath"
 	"testing"
 
 	"github.com/diktahq/edikt/tools/edikt/internal/sidecar"
 	"github.com/diktahq/edikt/tools/edikt/internal/verify"
 )
+
+func TestRunGovVerifies_SuppressedProhibitionIsSkippedWithoutRunning(t *testing.T) {
+	root := t.TempDir()
+	sc := &sidecar.Sidecar{
+		SuppressedDirectives:   []string{"directive-only suppression"},
+		SuppressedProhibitions: []string{"retired prohibition", "retired without verify"},
+		Directives: []sidecar.Directive{
+			{Text: "retired prohibition", Verify: "exit 0"},
+		},
+		Prohibitions: []sidecar.Prohibition{
+			{Text: "retired prohibition", Verify: "touch unexpectedly-ran; exit 1"},
+			{Text: "retired without verify"},
+			{Text: "live prohibition", Verify: "exit 0"},
+			{Text: "retired prohibition ", Verify: "exit 1"},
+			{Text: "directive-only suppression", Verify: "exit 0"},
+			{Text: "live without verify"},
+		},
+		Verification: []sidecar.VerificationEntry{
+			{Text: "retired prohibition", Verify: "exit 0"},
+		},
+	}
+	results := runGovVerifies(sc, root)
+	want := []struct {
+		id, text string
+		status   string
+	}{
+		{"directive[0]", "retired prohibition", verify.StatusPassed},
+		{"prohibition[0]", "retired prohibition", verify.StatusSkippedSuppressed},
+		{"prohibition[1]", "retired without verify", verify.StatusSkippedSuppressed},
+		{"prohibition[2]", "live prohibition", verify.StatusPassed},
+		{"prohibition[3]", "retired prohibition ", verify.StatusFailed},
+		{"prohibition[4]", "directive-only suppression", verify.StatusPassed},
+		{"prohibition[5]", "live without verify", verify.StatusSkippedOperational},
+		{"verification[0]", "retired prohibition", verify.StatusPassed},
+	}
+	if len(results) != len(want) {
+		t.Fatalf("got %d results, want %d", len(results), len(want))
+	}
+	for i, w := range want {
+		r := results[i]
+		if r.ID != w.id || r.Statement != w.text || r.Status != w.status {
+			t.Errorf("result[%d] = %+v, want ID %q, statement %q, status %q", i, r, w.id, w.text, w.status)
+		}
+	}
+	if _, err := os.Stat(filepath.Join(root, "unexpectedly-ran")); !os.IsNotExist(err) {
+		t.Errorf("suppressed prohibition's verify command ran: stat error = %v", err)
+	}
+}
 
 // TestRunGovVerifies_SuppressedDirectiveIsSkippedNotFailed pins the defect
 // found 2026-08-14: runGovVerifies iterated sc.Directives raw and ran every

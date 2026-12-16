@@ -19,6 +19,8 @@ import (
 	"syscall"
 	"time"
 
+	"gopkg.in/yaml.v3"
+
 	"github.com/diktahq/edikt/tools/edikt/internal/hook/adapter"
 )
 
@@ -418,32 +420,21 @@ func phaseEndEvaluatorPrompt(phaseNum, plan, sidecar string) string {
 	return strings.Join(parts, "\n")
 }
 
-// phaseEndConfiguredModel is `grep -A10 '^evaluator:' | grep -E '^\s*model:' |
-// awk '{print $2}' | tr -d '"' | head -1`.
+// Read only evaluator.model. Nearby agent settings belong to other dispatches.
 func phaseEndConfiguredModel(root string) string {
 	body, err := os.ReadFile(filepath.Join(root, ".edikt", "config.yaml")) //nolint:gosec // project-local config
 	if err != nil {
 		return ""
 	}
-	lines := strings.Split(string(body), "\n")
-	within := -1
-	for i, line := range lines {
-		if strings.HasPrefix(line, "evaluator:") {
-			within = i
-		}
-		if within < 0 || i-within > 10 {
-			continue
-		}
-		if !phaseEndModelRe.MatchString(line) {
-			continue
-		}
-		fields := strings.Fields(line)
-		if len(fields) < 2 {
-			return ""
-		}
-		return strings.ReplaceAll(fields[1], `"`, "")
+	var config struct {
+		Evaluator struct {
+			Model string `yaml:"model"`
+		} `yaml:"evaluator"`
 	}
-	return ""
+	if yaml.Unmarshal(body, &config) != nil || config.Evaluator.Model == "inherit" {
+		return ""
+	}
+	return config.Evaluator.Model
 }
 
 // phaseEndEvalTimeout is `${EDIKT_EVAL_TIMEOUT:-180}` with the INV-006 numeric

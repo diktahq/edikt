@@ -127,6 +127,9 @@ const (
 // and `hook probe` would exit 0 on a chain that crashed. A crash is the most
 // literal form of "governance did not run" there is.
 func (o Outcome) Suppressed() bool {
+	if outcome, ok := ParseSessionOutcome(string(o)); ok && outcome != SessionRan {
+		return true
+	}
 	switch o {
 	case OutcomeIndexMissing, OutcomeIndexCorrupt, OutcomeBadPath, OutcomeIndexEmpty:
 		return true

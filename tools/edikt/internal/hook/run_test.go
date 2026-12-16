@@ -2,14 +2,129 @@ package hook
 
 import (
 	"bytes"
+	"crypto/sha256"
 	"encoding/json"
+	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
 
+	"github.com/diktahq/edikt/tools/edikt/internal/codexhooks"
 	"github.com/diktahq/edikt/tools/edikt/internal/hook/adapter"
 	"github.com/diktahq/edikt/tools/edikt/internal/hookmatch"
 )
+
+func TestCodexPreToolUseJournalMetadata(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("EDIKT_HOME", filepath.Join(home, "edikt"))
+	t.Setenv("EDIKT_ROOT", filepath.Join(home, "edikt"))
+	t.Setenv("CODEX_HOME", filepath.Join(home, "codex"))
+	root, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := os.MkdirAll(filepath.Join(root, ".edikt"), 0755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(filepath.Join(root, ".edikt/config.yaml"), []byte("edikt_version: v1.2.3\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := codexhooks.Compile(root, true); err != nil {
+		t.Fatal(err)
+	}
+	if err := codexhooks.WriteIntegrity(root, []string{codexhooks.HooksPath, codexhooks.MarkerPath}); err != nil {
+		t.Fatal(err)
+	}
+	dispatch := func(name, event, tool, command string, reg *Registry) {
+		t.Helper()
+		raw, err := json.Marshal(map[string]any{
+			"hook_event_name": event, "session_id": "metadata-session", "cwd": root,
+			"tool_name": tool, "tool_input": map[string]string{"command": command},
+		})
+		if err != nil {
+			t.Fatal(err)
+		}
+		var stderr bytes.Buffer
+		if code := Dispatch(Options{Host: adapter.CodexHost, Name: name, Version: "v1.2.3", Stdin: bytes.NewReader(raw), Stderr: &stderr, Registry: reg}); code != 0 || stderr.Len() != 0 {
+			t.Fatalf("dispatch code=%d stderr=%s", code, &stderr)
+		}
+	}
+	dispatch("session-start", "SessionStart", "", "", nil)
+	// Exercise the generic invocation record as well as the actual guard's
+	// allow, deny and report-only outcomes. Every record uses the real writer.
+	reg := NewRegistry()
+	reg.RegisterForHost(adapter.CodexHost, "pre-tool-use", func(*Invocation) Result { return Result{} })
+	dispatch("pre-tool-use", "PreToolUse", "apply_patch", "", reg)
+	dispatch("pre-tool-use", "PreToolUse", "apply_patch", "*** Begin Patch\n*** Add File: source.txt\n+ok\n*** End Patch", nil)
+	for range 6 {
+		dispatch("pre-tool-use", "PreToolUse", "apply_patch", "*** Begin Patch\n*** Delete File: .codex/hooks.json\n*** End Patch", nil)
+	}
+	path, err := hookmatch.JournalPath()
+	if err != nil {
+		t.Fatal(err)
+	}
+	data, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	hooks, err := os.ReadFile(filepath.Join(root, codexhooks.HooksPath))
+	if err != nil {
+		t.Fatal(err)
+	}
+	lines := bytes.Split(bytes.TrimSpace(data), []byte("\n"))
+	if len(lines) != 9 {
+		t.Fatalf("got %d records, want one per invocation", len(lines))
+	}
+	var denied, reportOnly bool
+	for i, line := range lines {
+		var record hookmatch.Record
+		if err := json.Unmarshal(line, &record); err != nil {
+			t.Fatal(err)
+		}
+		event := "PreToolUse"
+		if i == 0 {
+			event = "SessionStart"
+		}
+		if record.Event != event || record.EdiktVersion != "1.2.3" || record.SessionID != "metadata-session" || record.HooksFileHash != fmt.Sprintf("%x", sha256.Sum256(hooks)) || record.ProjectRootHash != fmt.Sprintf("%x", sha256.Sum256([]byte(root))) {
+			t.Fatalf("record %d lost invocation metadata: %+v", i, record)
+		}
+		if record.AgentTranscriptPath != "" || bytes.Contains(line, []byte("transcript_path")) {
+			t.Fatalf("unexpected transcript metadata: %s", line)
+		}
+		denied = denied || record.Bounced
+		reportOnly = reportOnly || record.BudgetExhausted
+	}
+	if !denied || !reportOnly {
+		t.Fatalf("guard outcomes not exercised: denied=%v report-only=%v", denied, reportOnly)
+	}
+}
+
+func TestGuardTypedResultUsesSingleJournalRecord(t *testing.T) {
+	for _, reason := range []codexhooks.GuardReason{codexhooks.GuardProtectedPath, codexhooks.GuardStateUnavailable} {
+		reg := NewRegistry()
+		reg.RegisterForHost(adapter.CodexHost, "pre-tool-use", func(*Invocation) Result {
+			guard := codexhooks.GuardResult{Reason: reason, Path: "agents.md", DenyCount: 5, ReportOnly: reason == codexhooks.GuardProtectedPath}
+			return Result{Guard: &guard, Response: guard.Response()}
+		})
+		cap := &capture{}
+		var stdout bytes.Buffer
+		code := Dispatch(Options{Host: adapter.CodexHost, Name: "pre-tool-use", Stdin: strings.NewReader(`{"hook_event_name":"PreToolUse","session_id":"s"}`), Stdout: &stdout, Registry: reg, Journal: cap.append})
+		if code != 0 || stdout.Len() != 0 || len(cap.records) != 1 {
+			t.Fatalf("code=%d reply=%q records=%+v", code, &stdout, cap.records)
+		}
+		r := cap.records[0]
+		want := string(hookmatch.OutcomeHookRan)
+		if reason == codexhooks.GuardStateUnavailable {
+			want = hookmatch.SessionInternalError.String()
+		}
+		if r.Outcome != want || r.Bounced || r.BudgetExhausted != (reason == codexhooks.GuardProtectedPath) || !strings.Contains(r.Detail, "denies=5") {
+			t.Fatalf("typed result was dropped: %+v", r)
+		}
+	}
+}
 
 // TestUnregisteredHookName — SP-007's "must not silently drop".
 //

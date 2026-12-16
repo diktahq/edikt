@@ -6,6 +6,70 @@ import (
 	"testing"
 )
 
+// Red on the base: projectroot.go:20-21 accepted the global config.
+func TestFind_SkipsGlobalEdiktDir(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("EDIKT_HOME", "")
+	config := func(root string) {
+		t.Helper()
+		if err := os.MkdirAll(filepath.Join(root, "sub"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.MkdirAll(filepath.Join(root, ".edikt"), 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(root, ".edikt/config.yaml"), []byte("base: docs\n"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	config(home)
+	if err := os.Mkdir(filepath.Join(home, "x"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := Find(filepath.Join(home, "x")); ok {
+		t.Errorf("global config accepted as project: %q", got)
+	}
+	project := filepath.Join(home, "proj")
+	config(project)
+	if got, ok := Find(filepath.Join(project, "sub")); !ok || got != project {
+		t.Errorf("real project under HOME: got %q,%v, want %q,true", got, ok, project)
+	}
+	other := t.TempDir()
+	config(other)
+	t.Setenv("EDIKT_HOME", filepath.Join(other, ".edikt"))
+	if got, ok := Find(filepath.Join(other, "sub")); ok {
+		t.Errorf("explicit global config accepted as project: %q", got)
+	}
+	if got, ok := Find(home); !ok || got != home {
+		t.Errorf("HOME is a project when global config is elsewhere: %q,%v", got, ok)
+	}
+	alias := filepath.Join(t.TempDir(), "global")
+	if err := os.Symlink(filepath.Join(other, ".edikt"), alias); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EDIKT_HOME", alias)
+	if got, ok := Find(other); ok {
+		t.Errorf("symlink to global config accepted as project: %q", got)
+	}
+	nested := filepath.Join(project, "nested")
+	if err := os.MkdirAll(filepath.Join(nested, "sub"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(filepath.Join(other, ".edikt"), filepath.Join(nested, ".edikt")); err != nil {
+		t.Fatal(err)
+	}
+	if got, ok := Find(filepath.Join(nested, "sub")); !ok || got != project {
+		t.Errorf("global alias must be skipped while walking to parent project: %q,%v", got, ok)
+	}
+	// A nonexistent global path still permits a real project (clean fallback).
+	t.Setenv("EDIKT_HOME", filepath.Join(other, "missing", "..", "absent"))
+	t.Setenv("EDIKT_ROOT", filepath.Join(project, ".edikt"))
+	if got, ok := Find(project); !ok || got != project {
+		t.Errorf("unresolvable global path or EDIKT_ROOT hid the project: %q,%v", got, ok)
+	}
+}
+
 func TestFind_WalksParents(t *testing.T) {
 	root := t.TempDir()
 	if err := os.MkdirAll(filepath.Join(root, ".edikt"), 0o755); err != nil {

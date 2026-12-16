@@ -29,7 +29,7 @@ func TestStopHookDriftUsesFingerprint_UnchangedPairIsTrustedWithoutInspection(t 
 	// the prose) — if stopHookSidecarDriftFast ever called IsStale on it,
 	// this test would see a finding. Both files predate the manifest.
 	parentPath := filepath.Join(root, "docs", "architecture", "decisions", "ADR-002-demo.md")
-	writeTestFile(t, parentPath, "# ADR-002\n\n## Decision\n\nThe original sentence.\n")
+	writeTestFile(t, parentPath, "# ADR-002\n\n**Status:** Accepted\n\n## Decision\n\nThe original sentence.\n")
 	sc := &sidecar.Sidecar{
 		SchemaVersion: 1,
 		Topic:         "demo",
@@ -37,8 +37,8 @@ func TestStopHookDriftUsesFingerprint_UnchangedPairIsTrustedWithoutInspection(t 
 		Directives: []sidecar.Directive{{
 			Text: "The original sentence. (ref: ADR-002)",
 			SourceExcerpt: sidecar.SourceExcerpt{
-				LineStart: 5,
-				LineEnd:   5,
+				LineStart: 7,
+				LineEnd:   7,
 				Quote:     "A sentence that does not appear in the prose at all.",
 			},
 		}},
@@ -96,8 +96,8 @@ func TestStopHookDriftUsesFingerprint_ChangedProseIsReExamined(t *testing.T) {
 		Directives: []sidecar.Directive{{
 			Text: "The current sentence. (ref: ADR-003)",
 			SourceExcerpt: sidecar.SourceExcerpt{
-				LineStart: 5,
-				LineEnd:   5,
+				LineStart: 7,
+				LineEnd:   7,
 				Quote:     "The current sentence.",
 			},
 		}},
@@ -121,7 +121,7 @@ func TestStopHookDriftUsesFingerprint_ChangedProseIsReExamined(t *testing.T) {
 	// The prose changes AFTER the manifest — a real edit the fingerprint
 	// short-circuit must not skip.
 	parentPath := filepath.Join(root, "docs", "architecture", "decisions", "ADR-003-demo.md")
-	writeTestFile(t, parentPath, "# ADR-003\n\n## Decision\n\nA replaced sentence.\n")
+	writeTestFile(t, parentPath, "# ADR-003\n\n**Status:** Accepted\n\n## Decision\n\nA replaced sentence.\n")
 	if err := os.Chtimes(parentPath, present, present); err != nil {
 		t.Fatalf("chtimes parent: %v", err)
 	}

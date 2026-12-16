@@ -3,7 +3,7 @@
 #
 # Used by edikt:init to select which agents to install based on detected stack.
 # Agent templates are at templates/agents/{slug}.md
-# No agent has a model: field — model is per plan phase.
+# Unconfigured agents inherit the session model.
 
 # Always installed for every project.
 # Includes the system agents that tier-1 commands dispatch via Task
@@ -23,6 +23,7 @@
 # Task and the registration must exist or that dispatch silently fails to
 # resolve. Registration and dispatch moved together, in the same change.
 always:
+  - edikt-reviewer
   - architect
   - docs
   - qa

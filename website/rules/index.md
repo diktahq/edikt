@@ -40,12 +40,12 @@ Every rule in every pack follows a four-level phrasing system:
 
 | Pack | Enforces | Paths |
 |------|---------|-------|
-| [frontend](/rules/base#frontend) | Component patterns, a11y, state management — seo.md owns alt text | `**/*.{ts,tsx,js,jsx,vue,svelte,css,scss}` |
-| [architecture](/rules/base#architecture) | Layer boundary correctness, import discipline — if you use verikt, skip this pack | `**/*.{go,ts,tsx,js,jsx,py,rb,php,rs,java,kt}` |
-| [api](/rules/base#api) | REST/GraphQL/gRPC conventions, versioning, error shapes — security.md owns validation and error exposure | `**/*.{go,ts,tsx,js,jsx,py,rb,php,rs,java,kt}` |
-| [database](/rules/base#database) | Query hygiene, migration safety, index discipline — database.md owns index rules across all packs | `**/*.{go,ts,tsx,js,jsx,py,rb,php,rs,java,kt,sql}` |
-| [observability](/rules/base#observability) | Structured logging, tracing, metrics | `**/*.{go,ts,tsx,js,jsx,py,rb,php,rs,java,kt}` |
-| [seo](/rules/base#seo) | Technical SEO, structured data, Core Web Vitals, alt text — owns alt text across all packs | `**/*.{html,tsx,jsx,vue,svelte,astro,md,mdx}` |
+| [frontend](/rules/base#frontend-opt-in) | Component patterns, a11y, state management — seo.md owns alt text | `**/*.{ts,tsx,js,jsx,vue,svelte,css,scss}` |
+| [architecture](/rules/base#architecture-opt-in) | Layer boundary correctness, import discipline — if you use verikt, skip this pack | `**/*.{go,ts,tsx,js,jsx,py,rb,php,rs,java,kt}` |
+| [api](/rules/base#api-opt-in) | REST/GraphQL/gRPC conventions, versioning, error shapes — security.md owns validation and error exposure | `**/*.{go,ts,tsx,js,jsx,py,rb,php,rs,java,kt}` |
+| [database](/rules/base#database-opt-in) | Query hygiene, migration safety, index discipline — database.md owns index rules across all packs | `**/*.{go,ts,tsx,js,jsx,py,rb,php,rs,java,kt,sql}` |
+| [observability](/rules/base#observability-opt-in) | Structured logging, tracing, metrics | `**/*.{go,ts,tsx,js,jsx,py,rb,php,rs,java,kt}` |
+| [seo](/rules/base#seo-opt-in) | Technical SEO, structured data, Core Web Vitals, alt text — owns alt text across all packs | `**/*.{html,tsx,jsx,vue,svelte,astro,md,mdx}` |
 
 ### Language
 
@@ -81,4 +81,4 @@ Framework packs declare a `parent:` field pointing to their language pack. Insta
 
 ## Customization
 
-See [Custom Rules](/rules/custom) for toggling packs, extending existing rules, and creating new rule topics.
+See [Custom Rules](/rules/custom) for toggling packs, overriding existing rules, and creating new rule topics.

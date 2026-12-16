@@ -96,3 +96,9 @@ verbs:
                               # match / probe / report (ADR-060) — invoked by the  edikt-guard:allow
                               # write-time injection shims, not by an operator
     provenance: ADR-050       # today; listed for when tier-1 markdown references it
+  - verb: "review"
+    audience: user
+    provenance: ADR-090   # edikt-guard:allow
+  - verb: "config"           # group permit: codex-hooks detect, set
+    audience: user
+    provenance: SPEC-031   # edikt-guard:allow

@@ -27,16 +27,8 @@
 //	    bytes the renderer emitted between THAT region's markers,
 //	    with prohibitions present and with every region empty. No
 //	    caller can supply an anchor: the SHA fields are gone (D357)
-//	 6  TopicView.Description is rendered VERBATIM, and an absent    COVERED (T5)
-//	    description says so explicitly instead of omitting the line
-//	    (INV-013: missing must not read the same as approved-blank).
-//	    The remediation that absence line carries names the SLASH-
-//	    COMMAND form and no repo-relative binary path: this line
-//	    renders into every compiled .claude/rules/governance/ topic
-//	    file lacking an approved description, which is a surface a
-//	    USER reads, and `bin/edikt` does not exist in a user's
-//	    project (D290 — the same removal already paid for across 32
-//	    command bodies, reproduced here in a template)
+//	 6  TopicView.Description renders approved text or a supplied    COVERED (T5)
+//	    record-derived label verbatim, with no placeholder branch.
 //	 7  every directive/prohibition/manual line reaches its managed  COVERED (T6)
 //	    region, in order — SILENT OMISSION IS CAUGHT, by TWO checks
 //	    (the body byte-equal to the expected body; every line named
@@ -408,7 +400,7 @@ func TestRender_EveryAnchorDescribesItsRegion(t *testing.T) {
 	}
 }
 
-// ── T5: the description is verbatim, and its absence is stated ──────────────
+// ── T5: approved descriptions and fallback labels are verbatim ──────────────
 
 func TestRender_TopicDescriptionIsVerbatimAndAbsenceIsExplicit(t *testing.T) {
 	// SSP-002: nothing in the package may rewrite, wrap, truncate or
@@ -420,14 +412,11 @@ func TestRender_TopicDescriptionIsVerbatimAndAbsenceIsExplicit(t *testing.T) {
 		t.Errorf("approved description not rendered verbatim; want %q in:\n%s", desc, out)
 	}
 
-	// INV-013: an unapproved description must not render as an approved
-	// blank one. The template has to SAY there is none.
-	out = mustRenderTopic(t, TopicView{Name: "compile"})
-	if !strings.Contains(out, "no approved topic description") {
-		t.Errorf("an absent description rendered silently — nothing in the output says it is unapproved:\n%s", out)
-	}
-	if !strings.Contains(out, "/edikt:sidecar:approve --kind topic-description compile") {
-		t.Errorf("the absence note does not say how to approve one:\n%s", out)
+	// The caller supplies the record-derived label when approval is pending.
+	label := "Rules from ADR-001: ADR-001 Keep source titles"
+	out = mustRenderTopic(t, TopicView{Name: "compile", Description: label})
+	if !strings.Contains(out, "> "+label+"\n") {
+		t.Fatalf("fallback label missing or rewritten:\n%s", out)
 	}
 
 	// D290: the remediation must name the SLASH-COMMAND form. A rendered
@@ -559,7 +548,7 @@ func boolToInt(b bool) int {
 	return 0
 }
 
-// ── T7: reminders and verification live on the topic file ───────────────────
+// ── T7: reminders render; verification stays in sidecars ───────────────────
 
 func TestRender_TopicCarriesRemindersAndVerification(t *testing.T) {
 	out := mustRenderTopic(t, TopicView{
@@ -570,11 +559,14 @@ func TestRender_TopicCarriesRemindersAndVerification(t *testing.T) {
 	for _, want := range []string{
 		"## Reminders",
 		"- a test that cannot fail is not evidence",
-		"## Verification Checklist",
-		"- did you falsify it by mutation?",
 	} {
 		if !strings.Contains(out, want) {
 			t.Errorf("topic file missing %q:\n%s", want, out)
+		}
+	}
+	for _, unwanted := range []string{"## Verification Checklist", "did you falsify it by mutation?"} {
+		if strings.Contains(out, unwanted) {
+			t.Errorf("verification rendered on topic file: %q", unwanted)
 		}
 	}
 	// Empty lists must not leave an empty heading behind — a "## Reminders"
@@ -702,25 +694,25 @@ func TestRender_IndexExcludedSeparatesUnmeasuredFromZero(t *testing.T) {
 func TestRender_IndexListsEveryTopicIncludingPendingAndSkillOnly(t *testing.T) {
 	out := mustRenderIndex(t, IndexView{
 		TopicIndex: []TopicIndexRow{
-			{Topic: "compile", Description: "when a rule must reach the model"},
-			{Topic: "agent-rules", SkillOnly: true, Description: "when work is delegated"},
-			{Topic: "release"}, // description still pending
+			{Topic: "compile", Description: "when a rule must reach the model", Roots: []string{"src/"}, RulesFile: ".claude/rules/governance/compile.md"},
+			{Topic: "agent-rules", SkillOnly: true, Description: "when work is delegated", SkillFile: ".claude/skills/edikt-agent-rules/SKILL.md"},
+			{Topic: "release", Description: "Rules from ADR-002: Release safely", Roots: []string{"release/"}, RulesFile: ".claude/rules/governance/release.md"}, // approval still pending
 		},
 	})
-	if !strings.Contains(out, "- **compile** — when a rule must reach the model\n") {
+	if !strings.Contains(out, "- **compile** — when a rule must reach the model\n  Before you plan, create or edit anything under `src/`, read `.claude/rules/governance/compile.md`.\n") {
 		t.Errorf("scoped topic row missing or rewritten:\n%s", out)
 	}
 	// A skill-only topic has NO .claude/rules/governance/<topic>.md. Pointing
 	// a reader at a file that does not exist spends their attention and
 	// returns nothing, so the row must name the skill package instead.
-	if !strings.Contains(out, "- **agent-rules** *(skill: `edikt-agent-rules`)* — when work is delegated\n") {
+	if !strings.Contains(out, "- **agent-rules** — when work is delegated\n  Before you plan or change anything this covers, load the `edikt-agent-rules` skill") {
 		t.Errorf("skill-only topic row does not point at the skill package:\n%s", out)
 	}
 	if strings.Contains(out, "- **compile** *(skill") {
 		t.Errorf("a topic with a rules file was marked skill-only:\n%s", out)
 	}
 	// Dropping the pending row would make the index under-report the corpus.
-	if !strings.Contains(out, "- **release** — _(no approved description — pending)_\n") {
+	if !strings.Contains(out, "- **release** — Rules from ADR-002: Release safely\n  Before you plan, create or edit anything under `release/`, read `.claude/rules/governance/release.md`.\n") {
 		t.Errorf("a topic with no approved description lost its row:\n%s", out)
 	}
 }

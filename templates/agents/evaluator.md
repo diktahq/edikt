@@ -9,7 +9,14 @@ tools:
 disallowedTools:
   - Write
   - Edit
-maxTurns: 15
+# maxTurns derivation: the prompt says to read the criteria and the diff, then run each verify command.
+#   1 turn to read the plan criteria
+# + 1 turn to read the diff
+# + 5 turns to read the changed files and tests (parallel Read calls)
+# + 5 turns for Bash verify runs
+# + 1 turn to emit the verdict = 13.
+# Plus 12 turns of headroom for long files read in chunks and re-runs after a sandbox retry = 25.
+maxTurns: 25
 effort: high
 initialPrompt: "Read the acceptance criteria, the implementation diff, and any tests. Judge each criterion independently before responding."
 ---
@@ -177,6 +184,10 @@ PRE-FLIGHT VALIDATION
 - You are judging whether criteria carry a falsifier good enough to evaluate against later — not whether that falsifier happens to be checkable by a tool.
 - A criterion with no falsifier will produce false passes, mechanical or not. A criterion with a real falsifier and evidence kind `judged` will not — it will be judged later, by a fresh reader, exactly as this file's main PASS/FAIL/BLOCKED mode already does for every criterion, mechanical or not.
 - Forcing a `judged` criterion into `mechanical` shape by writing a command that greps for something adjacent to the real claim (a symbol name, a comment, a file's mere existence) is the exact failure this redefinition exists to stop rewarding. If you cannot write the expected observation without naming a tool, and the criterion is genuinely about judgment, propose `judged` — do not manufacture a proxy command to look TESTABLE under the old rule.
+
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
 
 ---
 

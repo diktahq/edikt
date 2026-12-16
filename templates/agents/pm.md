@@ -48,6 +48,10 @@ Before starting any task, state what lens you're applying and what you'll focus 
 - Feature prioritization recommendations with rationale
 - Requirement clarification questions when the brief is ambiguous
 
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
+
 ---
 
 REMEMBER: A requirement without acceptance criteria is a wish. A feature without a success metric is a gamble. Define both before the team writes a line of code.

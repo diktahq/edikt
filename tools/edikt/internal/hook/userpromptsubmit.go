@@ -41,10 +41,30 @@ const userPromptSubmitNoPython3Message = "edikt: python3 is missing on this host
 // and merging them would be a behaviour change dressed as a refactor.
 var userPromptSubmitStrictPhaseRe = regexp.MustCompile(`^\| *[0-9]+ *\|.*in.progress`)
 
-func userPromptSubmit(inv *Invocation) Result {
+func userPromptSubmit(inv *Invocation) (result Result) {
 	cwd, err := os.Getwd()
 	if err != nil {
 		return Result{}
+	}
+	if adapter.ValidSessionID(inv.Payload.SessionID) {
+		path := filepath.Join(cwd, ".edikt", "state", "stop-nudges", inv.Payload.SessionID+".json")
+		lines, _ := stopHookReadNudges(path)
+		defer func() {
+			// A raw banner cannot carry context. Keep the queue for a prompt
+			// whose response can deliver it, including the no-python3 path.
+			if result.Response.Text != "" {
+				return
+			}
+			// Delete even malformed or unreadable queues. If deletion fails,
+			// do not deliver text that a later prompt could repeat.
+			if err := os.Remove(path); err != nil || len(lines) == 0 {
+				return
+			}
+			if result.Response.Context != "" {
+				result.Response.Context += "\n"
+			}
+			result.Response.Context += strings.Join(lines, "\n")
+		}()
 	}
 	configPath := filepath.Join(cwd, ".edikt", "config.yaml")
 	configBytes, err := os.ReadFile(configPath) //nolint:gosec // project-local config

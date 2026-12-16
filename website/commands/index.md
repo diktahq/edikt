@@ -89,8 +89,8 @@ Surfaces that run as `bin/edikt` subcommands. Slash commands invoke most of thes
 | Command | What it does |
 |---------|-------------|
 | [`edikt verify`](/commands/verify) | Runner for the `verify:` shell commands declared in plan, gov, PRD, and SPEC sidecars |
-| [`edikt migrate sidecars`](/commands/migrate) | One-shot migration of in-body directive blocks into co-located `.edikt.yaml` sidecars |
-| [`edikt migrate to-v2`](/commands/migrate#edikt-migrate-to-v2) | Rewrite v1 single-anchor sidecars into the v2 `source_excerpts[]` shape |
+| [`edikt migrate lift`](/commands/migrate) | One-shot migration of in-body directive blocks into co-located `.edikt.yaml` sidecars; converts v1 single-anchor sidecars to the v2 `source_excerpts[]` shape in the same pass (`migrate sidecars` is a deprecated alias) |
+| [`edikt migrate to-v3`](/commands/migrate#edikt-migrate-to-v3) | Add stable rule identities to v2 governance sidecars |
 | [`/edikt:sidecar:approve`](/commands/sidecar/approve) | Review a pending behavioral verify proposal and promote, reject, or defer it |
 
 ## You don't need to remember them

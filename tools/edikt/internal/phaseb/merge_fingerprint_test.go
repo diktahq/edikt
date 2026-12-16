@@ -49,7 +49,7 @@ func TestFingerprint_RoundTrips(t *testing.T) {
 	if err != nil {
 		t.Fatalf("read topic: %v", err)
 	}
-	want := TopicRenderFingerprint([]*sidecar.Sidecar{pairs[0].Sidecar, pairs[1].Sidecar, pairs[2].Sidecar}, "")
+	want := TopicRenderFingerprint([]*sidecar.Sidecar{pairs[0].Sidecar, pairs[1].Sidecar, pairs[2].Sidecar}, "Rules from ADR-001, ADR-002, ADR-003: placeholder")
 	if !strings.Contains(string(body), want) {
 		t.Errorf("rendered topic missing computed fingerprint %s in body:\n%s", want, body)
 	}
@@ -79,7 +79,7 @@ func TestFingerprint_RoundTrips(t *testing.T) {
 	if string(bodyAfter) == string(body) {
 		t.Error("topic body unchanged after sidecar mutation; fingerprint bump did not propagate to disk")
 	}
-	wantAfter := TopicRenderFingerprint([]*sidecar.Sidecar{pairs[0].Sidecar, pairs[1].Sidecar, pairs[2].Sidecar}, "")
+	wantAfter := TopicRenderFingerprint([]*sidecar.Sidecar{pairs[0].Sidecar, pairs[1].Sidecar, pairs[2].Sidecar}, "Rules from ADR-001, ADR-002, ADR-003: placeholder")
 	if wantAfter == want {
 		t.Error("fingerprint did not change after mutating a contributing sidecar")
 	}

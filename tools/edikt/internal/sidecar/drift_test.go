@@ -67,7 +67,7 @@ func TestIsStale_ModifiedBodyReturnsTrue(t *testing.T) {
 	}
 }
 
-func TestIsStale_LineRangeOutOfBoundsReturnsTrue(t *testing.T) {
+func TestIsStale_LineRangeOutOfBoundsIgnoresRange(t *testing.T) {
 	tmp := t.TempDir()
 	_, sc := writeFixture(t, tmp, "Quote.")
 	sc.Directives[0].SourceExcerpt.LineStart = 100
@@ -76,8 +76,8 @@ func TestIsStale_LineRangeOutOfBoundsReturnsTrue(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if !stale {
-		t.Fatal("expected stale when line range exceeds body length")
+	if stale {
+		t.Fatal("a unique quote remains current when its recorded range exceeds the body")
 	}
 }
 

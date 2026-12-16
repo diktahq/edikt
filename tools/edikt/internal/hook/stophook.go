@@ -185,6 +185,9 @@ func stopHook(inv *Invocation) Result {
 	// such a project sees.
 	if !commandAvailable("python3") {
 		fmt.Fprintln(inv.Stderr, "edikt: stop-hook — python3 not found; signal detection skipped for this turn")
+		if os.Getenv("EDIKT_UNATTENDED") == "1" {
+			return Result{Response: adapter.Response{Text: adapter.ContinueTrueReply}}
+		}
 		return Result{Response: adapter.Response{Text: adapter.NoPython3ContinueBanner(stopHookNoPython3Message)}}
 	}
 
@@ -719,6 +722,11 @@ func stopHookSidecarDriftFast(root string) (staleIDs []string, ok bool) {
 		if !changed {
 			continue
 		}
+		if excluded, _ := sidecar.StatusExcluded(p.Kind, p.ParentPath); excluded {
+			// Compile excludes these records and therefore cannot resync
+			// them; a stale nudge would have no satisfiable remedy.
+			continue
+		}
 		stale, _, ierr := p.Sidecar.IsStale(root)
 		if ierr != nil {
 			continue
@@ -931,8 +939,12 @@ func stopHookRender(root, sessionID string, typed []typedSignal) Result {
 	known := stopHookKnownFingerprints(ledgerPath)
 	acks := stopHookLoadAcks(acksPath)
 
-	var fresh, held []string
+	type heldItem struct{ kind, fingerprint, line string }
+	var fresh []string
+	var held []heldItem
 	var appends []stopHookLedgerRecord
+	var modelLines []string
+	modelFingerprints := map[string]bool{}
 	now := func() string { return time.Now().UTC().Format("2006-01-02T15:04:05Z") }
 
 	for _, t := range typed {
@@ -951,7 +963,9 @@ func stopHookRender(root, sessionID string, typed []typedSignal) Result {
 			if len(why) > 60 {
 				why = why[:60]
 			}
-			held = append(held, fmt.Sprintf("⏸ held: %s %s [%s] (ack: %s)", t.kind, t.subject, fp, why))
+			held = append(held, heldItem{
+				t.kind, fp, fmt.Sprintf("⏸ held: %s %s [%s] (ack: %s)", t.kind, t.subject, fp, why),
+			})
 			appends = append(appends, stopHookLedgerRecord{
 				TS: now(), Event: "held", Kind: t.kind, Subject: t.subject, Fingerprint: fp,
 			})
@@ -962,20 +976,59 @@ func stopHookRender(root, sessionID string, typed []typedSignal) Result {
 			// reader's sole reachable action for an unresolved condition was
 			// to silence it, not fix it. No ledger append here, deliberately:
 			// the fingerprint is already recorded.
-			held = append(held, fmt.Sprintf("⏸ 1 known item held: %s %s [%s] — %s (ack with --why to silence details)",
-				t.kind, t.subject, fp, t.ask))
+			held = append(held, heldItem{
+				t.kind, fp, fmt.Sprintf("⏸ 1 known item held: %s %s [%s] — %s (ack with --why to silence details)",
+					t.kind, t.subject, fp, t.ask),
+			})
 		default:
 			fresh = append(fresh, fmt.Sprintf("%s %s: %s — %s. %s [%s]", icon, t.kind, t.subject, t.evidence, t.ask, fp))
 			appends = append(appends, stopHookLedgerRecord{
 				TS: now(), Event: "surfaced", Kind: t.kind, Subject: t.subject,
 				Evidence: t.evidence, Fingerprint: fp,
 			})
+			if !known[fp] && !modelFingerprints[fp] {
+				if line := stopHookModelNudge(t, fp); line != "" {
+					modelLines = append(modelLines, line)
+					modelFingerprints[fp] = true
+				}
+			}
 		}
 	}
 
 	stopHookAppendLedger(state, ledgerPath, appends)
+	// Keep detection, session logging and ledger events identical. Only the
+	// delivery channels change, including held items and the next-prompt queue.
+	if os.Getenv("EDIKT_UNATTENDED") == "1" {
+		return Result{Response: adapter.Response{Text: adapter.ContinueTrueReply}}
+	}
+	if err := stopHookQueueNudges(root, sessionID, modelLines); err != nil {
+		fmt.Fprintln(os.Stderr, "edikt: stop-hook — could not queue the model nudge for the next prompt")
+	}
 
-	lines := append(append([]string{}, fresh...), held...)
+	lines := fresh
+	if len(held) == 1 {
+		// Preserve both single-item forms, including the recurring remedy.
+		lines = append(lines, held[0].line)
+	} else if len(held) > 1 {
+		// Every Stop still names every held item. Sort the kind
+		// counts for stable output; keep fingerprints in signal order.
+		counts := map[string]int{}
+		var fingerprints []string
+		for _, item := range held {
+			counts[item.kind]++
+			fingerprints = append(fingerprints, "["+item.fingerprint+"]")
+		}
+		var kinds []string
+		for kind := range counts {
+			kinds = append(kinds, kind)
+		}
+		sort.Strings(kinds)
+		for i, kind := range kinds {
+			kinds[i] = fmt.Sprintf("%s x%d", kind, counts[kind])
+		}
+		lines = append(lines, fmt.Sprintf("⏸ %d items held (%s): %s — edikt hook held lists the acked ones (ack with --why to silence details)",
+			len(held), strings.Join(kinds, ", "), strings.Join(fingerprints, " ")))
+	}
 	if len(lines) == 0 {
 		return Result{Response: adapter.Response{Text: adapter.ContinueTrueReply}}
 	}

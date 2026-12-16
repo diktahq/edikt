@@ -156,37 +156,8 @@ func runSidecarChecks(projectRoot string, w io.Writer) (errs int, warns int, ran
 			warns++
 		}
 
-		// Check 6 (anchor drift, INV-014): every recorded anchor must still  edikt-guard:allow
-		// resolve against the parent prose.
-		//
-		// Checks 1-5 ask whether a sidecar is structurally ATTACHED to an
-		// artifact. None of them reads the artifact's words. A sidecar can
-		// pass all five while quoting prose that was rewritten underneath
-		// it, and the compiled governance then enforces a rule its authority
-		// no longer states — which is the condition INV-014 exists to
-		// forbid.
-		//
-		// This reuses VerifyAnchors rather than reimplementing the comparison.
-		//
-		// It is deliberately STRICTER than the anchor drift `gov compile
-		// --check` reports, and the two are not interchangeable. Compile's
-		// check tolerates whitespace normalisation; VerifyAnchors requires
-		// the quote to be a byte slice of the parent. Measured on a real
-		// project: compile reported `anchor drift: 0 stale (86 sidecar(s))`
-		// while this check found a reconstructed quote in a sidecar written
-		// minutes earlier. Both are correct about their own question —
-		// compile asks "will the merge still resolve this", doctor asks "was
-		// this quote copied or retyped" — and a retyped quote is stale from
-		// the moment it is written even though it still resolves today.
-		//
-		// Do NOT relax this to match compile. The looser test is what let a
-		// reconstructed anchor reach a sealed sidecar unnoticed.
-		//
-		// Timestamps are deliberately not consulted. A sidecar older than
-		// its parent may be perfectly current (the edit was a typo fix) and
-		// a sidecar newer than its parent may be stale (the body was
-		// reverted). mtime answers a question nobody asked; the anchors
-		// answer the one that matters.
+		// Ambiguous quotes and absent quotes on carried rules are source-review
+		// warnings. Empty quotes and uncarried absent quotes remain errors.
 		mdBody, rerr := os.ReadFile(expectedSibling)
 		if rerr != nil {
 			// A missing or unreadable parent is checks 1 and 2's finding.
@@ -210,7 +181,26 @@ func runSidecarChecks(projectRoot string, w io.Writer) (errs int, warns int, ran
 			fmt.Fprintf(w, "  skipped: %s anchors not checked (%s)\n", rel(projectRoot, sp), why)
 			continue
 		}
-		if v := sidecar.VerifyAnchors(sc, string(mdBody)); !v.OK() {
+		for _, id := range sc.SourceMissingRuleIDs(string(mdBody)) {
+			fmt.Fprintf(w, "  WARN: rule-source-missing %s — %s — run /edikt:%s:compile %s\n",
+				id, rel(projectRoot, sp), commandKindForPath(expectedSibling, dirs), artifactIDForSidecar(expectedSibling))
+			warns++
+		}
+		v := sidecar.VerifyAnchors(sc, string(mdBody))
+		faults := v.Faults[:0]
+		for _, f := range v.Faults {
+			if f.Class == sidecar.FaultClassAmbiguous {
+				continue
+			}
+			if f.Class == sidecar.FaultClassNotVerbatim &&
+				((f.Kind == "directives" && sc.Directives[f.Index].Carried) ||
+					(f.Kind == "prohibitions" && sc.Prohibitions[f.Index].Carried)) {
+				continue
+			}
+			faults = append(faults, f)
+		}
+		v.Faults = faults
+		if !v.OK() {
 			// The denominator travels with the verdict (INV-013): "3 faults"  edikt-guard:allow
 			// means nothing without the anchor count it is drawn from.
 			fmt.Fprintf(w,
@@ -310,4 +300,8 @@ func sidecarKindForCommand(kind string) string {
 	default:
 		return sidecar.KindADR
 	}
+}
+
+func artifactIDForSidecar(parent string) string {
+	return sidecar.ArtifactIDFromName(filepath.Base(parent))
 }

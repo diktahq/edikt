@@ -57,6 +57,8 @@ import (
 
 // Record is one hook invocation, journaled.
 type Record struct {
+	SessionMetadata
+
 	TS        string `json:"ts"`
 	Kind      string `json:"kind"` // "hook_match"
 	Shim      string `json:"shim"` // "pre" | "post" | "probe"

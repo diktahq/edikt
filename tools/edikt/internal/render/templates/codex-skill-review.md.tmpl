@@ -1,0 +1,72 @@
+---
+name: edikt-review
+description: "Run an explicit governance review of current changes, before a PR, or at a phase or coordinator boundary."
+---
+
+Run the review when a piece of work is complete and before a pull request, in a fresh context; give the reviewer only the prepared run directory (no conversation summary and no statement of your own view of the change). A review that did not run is not a pass.
+
+From the diff checkout (including a registered worktree), run
+`EDIKT_INVOKER=ci edikt review route --host codex`. Add `--unattended` for an
+unattended session; CI also selects the launcher. The invoker declares this
+skill's machinery calls using the existing accepted value. If the query fails
+or returns anything other than exactly `subagent` or `launcher`, report not
+reviewed with the reason and stop. This route query is the sole output selector;
+for prepare, record and the launcher, use only exit codes and show output as is.
+
+When the route is `subagent`:
+
+1. Run `EDIKT_INVOKER=ci edikt review prepare`. For a requested coordinator lane,
+   append `--worktree <absolute-path> --lane <id> --trigger coordinator-step`.
+   Use the actual requested values as quoted, separate arguments. Dispatch only
+   on exit 10; for any other exit, show the stated outcome using the codes below.
+2. The run directory is `.edikt/state/review/run/<lane>` under the checkout where
+   prepare ran; the default lane is `local`. Before using it in the instruction
+   or a path, validate the lane against `^[A-Za-z0-9._-]{1,64}$` (excluding `.`
+   and `..`) and the canonical absolute run path against `^/[A-Za-z0-9._ /-]+$`,
+   with no `.` or `..` path components. Refuse an invalid path as not reviewed.
+3. Spawn the named project agent `edikt-reviewer`, defined in
+   `.codex/agents/edikt-reviewer.toml`, using `agent_type="edikt-reviewer"`,
+   `task_name="edikt_reviewer"` and **`fork_turns="none"`**. Inherit the session's
+   model and sandbox; do not supply a model override. Give it exactly this fixed
+   instruction, substituting only the validated absolute run directory:
+   "read <run>/README.md and every part; return only the verdict JSON".
+   This is instruction-based reading discipline; the inherited sandbox does
+   not mechanically restrict the reviewer to reading.
+4. Wait for its final reply. Save that reply **unmodified** to
+   `<run>/subagent-verdict.json` using a file-write tool, never a shell command.
+   Preserve the returned bytes, including whitespace; do not extract JSON,
+   remove fences, reserialize, summarize, fix or edit findings. The relay is
+   untrusted: the binary checks schema, run id and delivery nonces, but cannot
+   authenticate a schema-valid edit or a dropped finding.
+   Compare the saved bytes with the original reply, including the final newline.
+   If the tool adds a newline, changes any byte, or exact comparison is unavailable,
+   treat the save as failed. Never repair it through the shell.
+5. Only after an exact match, run `EDIKT_INVOKER=ci edikt review record --host codex --dispatch-out "<run>/subagent-verdict.json" --dispatch-exit 0`,
+   adding the same `--lane <id>` when supplied. If dispatch fails, no final reply
+   arrives, or saving fails, still call record with `--dispatch-exit 1` to consume
+   the issued run and report not reviewed. Never fabricate a successful reply.
+   Show the recorder's output as is and follow its exit code below.
+
+When the route is `launcher`, run the installed launcher from the diff checkout:
+
+```bash
+bash "{{ .LauncherPath }}" --host codex
+```
+
+For a coordinator lane, append `--worktree <absolute-path> --lane <id>` and
+`--trigger coordinator-step` to that command. Pass the actual requested values.
+Read only its exit code and show its output as is; never parse stdout to decide.
+
+- 0: clean, off, or findings shown without a send-back; show the stated outcome.
+- 20: findings; fix or dispute each, then review again.
+- 21: not reviewed; never a pass. Show the reason and stop for the human.
+- 22: escalated; stop and show the human the findings and responses.
+- 23: nothing to review; continue.
+- 24: reviewed, no grounded findings; do not loop and do not call it clean.
+
+Failure mode: refuse when the launcher or edikt binary is absent, the verb is
+missing, or any unexpected exit code occurs. Report not reviewed and ask the
+human to repair the install. A review that did not run is not a pass.
+If the launcher route cannot run inside a sandbox with no network, ask the human
+to run it outside the sandbox. Do not substitute a success claim for a review.
+Never run `edikt review waive` or `set-mode`; these are owner terminal verbs.

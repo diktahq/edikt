@@ -52,6 +52,10 @@ import (
 // value — so a handler must never read "" as "the host said empty". Where the
 // difference matters, ask Present.
 type Payload struct {
+	// TurnID identifies an observed host turn; Command carries tool command or patch text.
+	TurnID  string
+	Command string
+
 	// Event is the lifecycle event that fired, in the host's own vocabulary
 	// (the values templates/hooks/registry.yaml's `event` enum closes over).
 	// Handlers should rarely branch on this: a handler is registered for one
@@ -125,9 +129,6 @@ type Payload struct {
 	TaskID   string
 	TaskName string
 
-	// WorktreePath is the worktree a worktree event concerns.
-	WorktreePath string
-
 	// TranscriptPath points at the session transcript, when the host exposes
 	// one. LastAssistantMessage is the final assistant turn, for stop events.
 	TranscriptPath       string
@@ -188,16 +189,6 @@ type Payload struct {
 	// distinction between "result present and empty" and "result absent"
 	// matters (TaskCompleted's own default is "completed" only on absence).
 	Result string
-
-	// ProposedPath is a top-level "proposed_path" — WorktreeCreate's second
-	// fallback spelling for the worktree path, tried after WorktreePath.
-	ProposedPath string
-
-	// TopLevelPath is a top-level "path" — WorktreeCreate/WorktreeRemove's
-	// own spelling, DISTINCT from Path (tool_input.path): neither event
-	// carries a tool_input at all, so this is a second, independent source
-	// for the same English word "path".
-	TopLevelPath string
 
 	// SubagentTypeField is the raw top-level "subagent_type" wire value,
 	// exposed directly rather than through AgentType's own agent_type-wins

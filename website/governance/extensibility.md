@@ -180,9 +180,9 @@ My team's error handling rules, replacing edikt's default.
 
 No `edikt:generated` marker means upgrade skips this file — your customization is preserved.
 
-### Extend a rule pack
+### Extension files
 
-Add your rules to `.edikt/rules/{name}.md` but keep the `edikt:generated` marker if you want upgrade to refresh the base rules. Your additions will be merged during compile.
+Adding rules to a built-in pack with an extension file (`rules.{name}.extend` in `.edikt/config.yaml`) is not supported yet; a configured one is not applied. To change a pack, copy it to `.edikt/rules/{name}.md` and edit it.
 
 ## Agent customization
 

@@ -454,14 +454,14 @@ Pre-registered experiments on Claude Opus 4.6 showed that literal code tokens in
 
 ### Provide grep-verifiable checks
 
-The compile pipeline generates verification checklist items from your Enforcement section. If you name a concrete check, it becomes a self-audit item the model runs before finishing:
+The compile pipeline stores verification items from your Enforcement section in the sidecar for verification tooling and scoring. They are omitted from topic files and skill packages:
 
 ```
 Enforcement: "grep -rn tenant_id internal/repository/ — every query must match"
-→ Checklist: "[ ] Every SQL query in internal/repository/ references tenant_id (ref: INV-942)"
+→ Sidecar verification item: "[ ] Every SQL query in internal/repository/ references tenant_id"
 ```
 
-Invariants with grep-verifiable enforcement produce higher compliance because the model can check its own work mechanically.
+Verification tooling can use these sidecar items to check enforcement mechanically.
 
 ### Check directive quality with `/edikt:gov:score`
 

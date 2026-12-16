@@ -73,7 +73,14 @@ func runEnforcementCoverageCheck(projectRoot string, out io.Writer) {
 					withVerifyIDs[id] = true
 				}
 			}
+			suppressedProhibitions := make(map[string]bool, len(sc.SuppressedProhibitions))
+			for _, text := range sc.SuppressedProhibitions {
+				suppressedProhibitions[text] = true
+			}
 			for _, p := range sc.Prohibitions {
+				if suppressedProhibitions[p.Text] {
+					continue
+				}
 				all.total++
 				if strings.TrimSpace(p.Verify) != "" {
 					all.withVerify++

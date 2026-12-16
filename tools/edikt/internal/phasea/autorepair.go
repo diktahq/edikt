@@ -78,7 +78,9 @@ func TryAutoRepair(sc *sidecar.Sidecar, projectRoot, parentPath string) (RepairO
 	}
 	lines := strings.Split(string(data), "\n")
 
-	out.AnchorsRepaired = sidecar.AutoRepairAnchors(sc, lines)
+	if sc.SchemaVersion != sidecar.SchemaVersionV3 {
+		out.AnchorsRepaired = sidecar.AutoRepairAnchors(sc, lines)
+	}
 	out.StillStale = sidecar.IsStale(sc, lines)
 
 	if out.AnchorsRepaired > 0 {

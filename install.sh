@@ -17,7 +17,9 @@ set -euo pipefail
 # redirects here for major-version jumps (Phase 6).
 #
 # Verifying THIS script before running it:
-#   As of 2026-08-07 install.sh is published as a Release asset and its
+#   For owner-signed releases verify SHA256SUMS.rsa-sha256 against the
+#   separately trusted public key first. See the runbook for exact commands.
+#   Legacy Sigstore example only (0.x). The installer is a release asset. Its
 #   SHA-256 is included in the Sigstore-signed SHA256SUMS, so it can be
 #   checked like any other artifact instead of being piped straight into a
 #   shell. `curl … | bash` cannot verify what it is about to execute — that
@@ -537,6 +539,46 @@ _cosign_verify_release_checksums() {
   return 0
 }
 
+# Only an owner-key build replaces the empty value. Never fetch a trust
+# anchor from the release being checked or accept one from the environment.
+EDIKT_EMBEDDED_KEY=''
+_owner_signature_required() {
+  [ -n "$EDIKT_EMBEDDED_KEY" ] && [[ "${TAG#v}" != 0.* ]]
+}
+
+_verify_owner_launcher() {
+  (
+    set -e
+    [ "$REPO" = diktahq/edikt ] && [ "$LAUNCHER_IS_TARBALL" = 1 ] || exit 1
+    dir=$(mktemp -d) || exit 1
+    trap 'rm -rf "$dir"' EXIT
+    base="https://github.com/$REPO/releases/download/$TAG"
+    for asset in SHA256SUMS SHA256SUMS.rsa-sha256; do
+      curl -fsSL --retry 2 --max-time 20 "$base/$asset" -o "$dir/$asset" || exit 1
+    done
+    [[ $EDIKT_EMBEDDED_KEY =~ ^[A-Za-z0-9+/=]+(:[A-Za-z0-9+/=]+)?$ ]] || exit 1
+    IFS=: read -r -a pins <<< "$EDIKT_EMBEDDED_KEY" || exit 1
+    [[ ${pins[0]} != "${pins[1]:-}" ]] || exit 1
+    verified=0
+    size=$(wc -c < "$dir/SHA256SUMS.rsa-sha256") || exit 1
+    for pin in "${pins[@]}"; do
+        printf '%s' "$pin" | openssl base64 -d -A > "$dir/key.der" || exit 1
+        openssl pkey -pubin -inform DER -in "$dir/key.der" -out "$dir/key.pem" || exit 1
+        # OpenSSL may ignore trailing bytes. Require one whole RSA signature.
+        bits=$(openssl rsa -pubin -in "$dir/key.pem" -noout -text | awk 'NR==1 {gsub(/[^0-9]/,"",$0);print}') || exit 1
+        [[ $bits =~ ^[0-9]+$ && $bits -ge 3072 ]] || exit 1
+        if [[ $size -eq $(((bits + 7) / 8)) ]] &&
+            openssl dgst -sha256 -verify "$dir/key.pem" -signature "$dir/SHA256SUMS.rsa-sha256" "$dir/SHA256SUMS" >/dev/null 2>&1; then
+            verified=1
+        fi
+    done
+    [[ $verified == 1 ]] || exit 1
+    name="edikt-v${TAG#v}-$LAUNCHER_PLATFORM.tar.gz"
+    expected=$(awk -v name="$name" '$2 == name { print $1; exit }' "$dir/SHA256SUMS") || exit 1
+    [ -n "$expected" ] && [ "$expected" = "$1" ]
+  )
+}
+
 # Verify observed hash against a reference file that may be a bare hex hash
 # or the standard "<hash>  <filename>" format (matches bin/edikt contract).
 _verify_launcher_checksum() {
@@ -621,7 +663,14 @@ stage_launcher() {
     # SHA256SUMS lookup uses the tarball filename — which IS in SHA256SUMS,
     # closing the chain end-to-end. When the download is the raw launcher
     # (EDIKT_LAUNCHER_SOURCE override), the env-supplied hash path applies.
-    if [ -n "${EDIKT_LAUNCHER_SHA256:-}" ]; then
+    if _owner_signature_required; then
+      if ! _verify_owner_launcher "$_observed"; then
+        trap - TERM INT
+        rm -rf "$_extract_dir"
+        error "Owner signature or launcher checksum verification failed for $TAG"
+        return $EX_NETWORK
+      fi
+    elif [ -n "${EDIKT_LAUNCHER_SHA256:-}" ]; then
       _ref_tmp=$(mktemp)
       printf '%s\n' "$EDIKT_LAUNCHER_SHA256" > "$_ref_tmp"
       if ! _verify_launcher_checksum "$_observed" "$_ref_tmp"; then
@@ -698,6 +747,16 @@ stage_launcher() {
         trap - TERM INT
         rm -rf "$_extract_dir"
         error "bin/edikt missing from extracted launcher tarball"
+        return $EX_NETWORK
+      fi
+      # use restores the versioned launcher. Refuse a stale same-tag
+      # snapshot before replacing the active binary or selecting a payload.
+      _stored="$EDIKT_ROOT/versions/${TAG#v}"
+      if _owner_signature_required && [[ -e "$_stored" || -L "$_stored" ]] &&
+          ! cmp -s "$_extract_dir/bin/edikt" "$_stored/bin/edikt"; then
+        trap - TERM INT
+        rm -rf "$_extract_dir"
+        error "Existing $TAG launcher snapshot differs from signed release. Use an isolated install root or a new release tag."
         return $EX_NETWORK
       fi
       mv "$_extract_dir/bin/edikt" "$stage"
@@ -913,9 +972,8 @@ dryrun_do() {
 # bluntness is the point: install.sh must never acquire a way to do either.
 # A comment that merely mentions the package trips it, so the comment gives
 # way rather than the guard. Naming the pattern here would trip it too.
-# This function is a thin wrapper exporting the three inputs that verb
-# needs, mirroring run_launcher_step's existing EDIKT_ROOT-export pattern
-# (see run_launcher_step, below). CLAUDE_HOME is exported explicitly
+# Register hooks at project scope only. Pass the selected mode explicitly
+# since either mode can run inside a project. Export CLAUDE_HOME explicitly
 # because a --project install computes CLAUDE_HOME_DIR="$(pwd)/.claude"
 # locally — internal/claudepaths.ResolveClaudeRoot()'s own priority order
 # (CLAUDE_HOME -> CLAUDE_CONFIG_DIR -> $HOME/.claude) has no other way to
@@ -927,7 +985,7 @@ write_settings_json() {
     return 0
   fi
   EDIKT_ROOT="$EDIKT_ROOT" CLAUDE_HOME="$CLAUDE_HOME_DIR" EDIKT_HOOK_DIR="$EDIKT_HOOK_DIR" \
-    "$EDIKT_ROOT/bin/edikt" install settings
+    EDIKT_SETTINGS_SCOPE="$INSTALL_MODE" "$EDIKT_ROOT/bin/edikt" install settings
 }
 
 # ─── Flow orchestration ─────────────────────────────────────────────────────
@@ -1163,7 +1221,7 @@ else
   printf '    %bedikt doctor%b\n\n' "$BOLD" "$RESET"
   # / MED-13: loud banner when the user opted out of integrity checks.
   # Printed AFTER the success line so it's the last thing the user sees.
-  if [ "${EDIKT_INSECURE_BANNER:-0}" = "1" ] || [ "${EDIKT_INSTALL_INSECURE:-0}" = "1" ]; then
+  if ! _owner_signature_required && { [ "${EDIKT_INSECURE_BANNER:-0}" = "1" ] || [ "${EDIKT_INSTALL_INSECURE:-0}" = "1" ]; }; then
     printf '%b%b⚠  INTEGRITY VERIFICATION WAS DISABLED%b\n' "$YELLOW" "$BOLD" "$RESET"
     printf '%b   EDIKT_INSTALL_INSECURE=1 was honored — the downloaded launcher\n' "$YELLOW"
     printf '   was NOT verified against a signed SHA256SUMS. TLS-only trust.\n'

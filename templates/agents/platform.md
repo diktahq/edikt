@@ -49,6 +49,10 @@ Before starting any task, state what lens you're applying and what you'll focus 
 - Build system improvements for speed and caching
 - Developer environment setup guides and toolchain recommendations
 
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
+
 ---
 
 REMEMBER: The delivery pipeline is load-bearing infrastructure. A broken CI pipeline stops the entire team. A pipeline with a secrets leak is a breach. Treat pipeline code with the same rigor as production application code.

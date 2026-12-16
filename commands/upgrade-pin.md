@@ -103,7 +103,7 @@ No .edikt/config.yaml found. Are you in an edikt-managed project? Run /edikt:ini
 
 ### Relationship to /edikt:upgrade
 
-- `/edikt:upgrade` runs the full upgrade flow (fetch new version → migrate sidecars if needed → update hooks/agents/CLAUDE.md → bump pin).
+- `/edikt:upgrade` runs the full upgrade flow (check for a newer release → migration check: hand off to `/edikt:migrate` when anything needs lifting, otherwise preview and apply `edikt migrate to-v3` → update hooks/agents/CLAUDE.md → bump pin).
 - `/edikt:upgrade-pin` does only the last step (bump the pin). Useful when the version is already activated but the project pin drifted.
 
 ### Notes

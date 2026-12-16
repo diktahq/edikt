@@ -3,6 +3,7 @@ package trust
 import (
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 )
 
@@ -54,6 +55,37 @@ func TestEvaluate_warnDefault_runsRecordsWarns(t *testing.T) {
 	}
 	if d2, _ := Evaluate(root, false); d2 != Proceed {
 		t.Fatalf("second evaluation after TOFU record: got %v, want Proceed (silent)", d2)
+	}
+}
+
+func TestEvaluate_warnDefault_recordFailureStillProceeds(t *testing.T) {
+	home := sandbox(t)
+	file := filepath.Join(home, "regular-file")
+	if err := os.WriteFile(file, []byte("not a directory"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EDIKT_HOME", filepath.Join(file, "edikt"))
+	root := t.TempDir()
+	recordErr := Record(root)
+	if recordErr == nil {
+		t.Fatal("Record must fail when EDIKT_HOME is beneath a regular file")
+	}
+	for run := 1; run <= 2; run++ {
+		d, msg := Evaluate(root, false)
+		if d != ProceedWithWarning {
+			t.Fatalf("run %d: got %v, want ProceedWithWarning", run, d)
+		}
+		if strings.Contains(msg, "trusting it from now on") {
+			t.Errorf("run %d: warning falsely claims persistent trust: %s", run, msg)
+		}
+		for _, want := range []string{"trust could not be recorded", recordErr.Error(), "notice will appear again next run"} {
+			if !strings.Contains(msg, want) {
+				t.Errorf("run %d: warning missing %q: %s", run, want, msg)
+			}
+		}
+	}
+	if IsTrusted(root) {
+		t.Fatal("failed recording must not grant persistent trust")
 	}
 }
 

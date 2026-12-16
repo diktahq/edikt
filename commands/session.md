@@ -3,6 +3,8 @@ name: session
 description: "End-of-session sweep — summarize what happened, surface missed captures before context is lost"
 effort: normal
 context: fork
+tier_2_dependency: "edikt review"
+on_absent: skip-with-warning
 allowed-tools:
   - Read
   - Glob
@@ -24,6 +26,16 @@ And stop. Otherwise resolve paths from the `paths:` section:
 
 - Plans: `paths.plans` (default: `docs/plans`)
 - Decisions: `paths.decisions` (default: `docs/architecture/decisions`)
+
+Run the review summary before checking for changes, including when this sweep has
+nothing else to report:
+
+```bash
+EDIKT_INVOKER=/edikt:session edikt review summary
+```
+
+Show the output verbatim. If the binary or review verb is absent, warn that the
+review summary is unavailable and continue the sweep.
 
 ## Step 1: What changed (git)
 

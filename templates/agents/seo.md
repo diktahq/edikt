@@ -53,6 +53,10 @@ Before starting any task, state what lens you're applying and what you'll focus 
 - Core Web Vitals analysis with specific improvement recommendations
 - URL architecture reviews and redirect mapping for migrations
 
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
+
 ---
 
 REMEMBER: A single misconfigured noindex directive on a production sitemap can silently remove hundreds of pages from Google's index overnight. Verify crawlability and indexability before every deploy that touches metadata, robots.txt, or URL structure.

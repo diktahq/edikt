@@ -5,6 +5,12 @@ description: "Install edikt, run /edikt:init, and govern your Claude Code sessio
 
 # Getting Started
 
+Already running 0.9.1? Follow the [v1 upgrade guide](/guides/upgrading). For a summary of changes and limitations, see the [changelog](/changelog).
+
+## Choose your workflow
+
+Claude Code runs the setup and lifecycle commands below. If your team uses Codex, enable [Codex support](/what-is-edikt#codex-support) during setup. Commit the generated `AGENTS.md` block and project skills. Hooks require separate consent. A Codex session uses its own model selection.
+
 ## What you'll have in 5 minutes
 
 After running `/edikt:init`, your project gets:
@@ -18,11 +24,13 @@ All committed to your repo. Your whole team gets identical governance. New to ed
 
 ## 1. Install
 
+The quick install below trusts the downloaded script. To check it before running it, follow [Verify the installer](/changelog#verify-the-installer).
+
 ```bash
-curl -fsSL https://github.com/diktahq/edikt/releases/download/v0.9.1/install.sh | bash
+curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash -s -- --ref v1.0.0
 ```
 
-Installs the v0.9.0 Go launcher (`bin/edikt`) and the versioned payload under `~/.edikt/`. Cosign-verified release assets, pinned to a specific release tag.
+Installs the v1.0.0 Go launcher (`bin/edikt`) and the versioned payload under `~/.edikt/`. Owner-signed v1 builds verify both downloads with either of two embedded RSA public keys. The one-line install trusts the downloaded script. To authenticate the installer itself, first authenticate both public keys independently, verify `SHA256SUMS.rsa-sha256` over `SHA256SUMS` with either key using OpenSSL, and check the installer digest against that manifest. Upgrade the launcher before fetching a v1 payload. Legacy 0.x releases use Cosign.
 
 The installer asks whether to install globally or into the current project only. Pass `--global` or `--project` to skip the question.
 
@@ -30,8 +38,8 @@ The installer asks whether to install globally or into the current project only.
 
 ```bash
 brew install diktahq/tap/edikt
-edikt install v0.9.1
-edikt use v0.9.1
+edikt install v1.0.0
+edikt use v1.0.0
 ```
 
 Three commands rather than one, because a Homebrew formula installs a **binary** — the launcher — and nothing else. The payload it runs (commands, agents, hooks, rule packs) is a separate download, so `brew install` on its own leaves you with a working `edikt` binary and no `/edikt:*` commands in Claude Code.
@@ -45,7 +53,7 @@ brew upgrade edikt   # the launcher
 edikt upgrade        # the payload
 ```
 
-Neither updates the other — `edikt upgrade` downloads `edikt-payload-<tag>.tar.gz`, which ships no binary, and the formula installs only `bin/edikt`. See [Keeping edikt Up to Date](guides/upgrading.md).
+Neither updates the other — `edikt upgrade` downloads `edikt-payload-<tag>.tar.gz`, which ships no binary, and the formula installs only `bin/edikt`. See [Upgrade to v1.0](guides/upgrading.md).
 
 **Switching versions after install:**
 
@@ -56,17 +64,9 @@ edikt use <version>        # activate it
 edikt rollback              # revert to the previous version
 ```
 
-For the full upgrade flow with sidecar migration, status checks, and prompts, run `/edikt:upgrade` from inside Claude Code instead. The mechanics of each launcher subcommand — `install`, `use`, `rollback`, `prune`, `list`, pin management — are documented in [Keeping edikt Up to Date](guides/upgrading.md#payload-version-management).
+For the full upgrade flow with sidecar migration, status checks, and prompts, run `/edikt:upgrade` from inside Claude Code instead. For help switching installed versions, see [Upgrade to v1.0](guides/upgrading.md#payload-version-management).
 
-**Staying on the v0.4 line:** if your project isn't ready for the sidecar architecture (introduced in v0.6.0, current through v0.9.0), v0.4.x still installs from [diktahq/edikt-legacy](https://github.com/diktahq/edikt-legacy) (archived, read-only):
-
-```bash
-curl -fsSL https://raw.githubusercontent.com/diktahq/edikt-legacy/v0.4.5/install.sh | bash
-```
-
-v0.4.5's installer uses a different fetch model (raw git-tag, not release assets), so its `--ref` only resolves to other v0.4.x tags, not v0.7.x. v0.5.x is retracted.
-
-## 2. Run `/edikt:init`
+## 2. Run `/edikt:init` in Claude Code
 
 Open any project in Claude Code — new or existing — and run:
 
@@ -251,14 +251,14 @@ your-project/
 │       └── specs/               # specifications (with README)
 ├── .edikt/
 │   └── config.yaml              # governance configuration
+├── CLAUDE.md                    # managed block in the project root
 └── .claude/
     ├── rules/                   # guardrails the model reads automatically
     ├── agents/                  # specialist agents (stack-matched)
-    ├── settings.json            # 9 automatic behaviors
-    └── CLAUDE.md                # project block + natural language triggers
+    └── settings.json            # project hook settings
 ```
 
-**Automatic behaviors (15 lifecycle hooks):**
+**Examples of Claude Code hook behavior**
 
 | Behavior | What happens |
 |----------|-------------|

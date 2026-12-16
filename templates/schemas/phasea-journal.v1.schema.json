@@ -57,6 +57,7 @@
         "already-consumed",
         "prompt-version-unknown",
         "corpus-load-error",
+        "artifact-status-excluded",
         "item-validation-failed",
         "pin-capture-failed",
         "invalid-config",

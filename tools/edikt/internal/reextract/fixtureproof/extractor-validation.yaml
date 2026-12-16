@@ -40,6 +40,77 @@ validated:
       WHETHER v4 SHOULD REMAIN IN `validated:` IS AN OPEN RULING, deliberately
       not taken here. Left classified as found so that correcting the record and
       changing the gate's behaviour stay two separate, separately-argued acts.
+  - prompt_version: v14
+    validated_at: "2026-11-14"
+    basis: >-
+      VALIDATED BY OWNER RULING ON A STATED, PARTLY-MET BAR, NOT BY A PERFECT
+      RESULT. No contract reaches the owner's standard ("must not leave anything
+      out unless it is clutter"): the sidecars in the corpus today leave 49 of 93
+      substantive items not fully covered. v14 was accepted because it is
+      measurably better than what it replaces, steady, smaller and loses nothing
+      in use. The owner's words, 2026-11-14: "Agreed", to recording v14 with its
+      limits written down. The limits are in `limits` below and are part of the
+      record; a reader who takes "validated" to mean complete is misreading it.
+    standard: >-
+      Sidecars are replaced on every extraction; the prose is the source of
+      truth; only human-added fields are carried from an existing sidecar. So the
+      contract is judged against the prose, from an empty directory with no prior
+      sidecar, never against the previous sidecar.
+    method: >-
+      Three runs of `gov compile --bootstrap` on five documents (ADR-035,
+      ADR-040, ADR-053, ADR-055, GL-002) and two sweeps of ten other artifacts
+      each (20 in all, fixed before any run), 35 extractions. The three runs
+      scored blind against a 233-obligation list read from the prose, with
+      today's sidecars scored alongside as the anchor; the 93 items some sidecar
+      did not fully cover were judged substance or clutter without coverage
+      labels.
+    met: >-
+      Fully covered 184, 184 and 179 of 233 (79, 79, 77 percent) against 164 (70)
+      for today's sidecars. Substantive items not fully covered 32, 34 and 34 of
+      93 against 49. MUST-type obligations covered 65, 67 and 63 of 70 against
+      61. The three runs agree within 5 obligations (the two v12 runs were 43
+      substantive items apart). 0 of 270 rules unsupported by the prose. Rule
+      text 17 percent smaller than today's (19.1K to 19.3K characters against
+      23.1K). 35 of 35 extractions succeeded, none quarantined.
+    limits: >-
+      About a fifth of the 233 obligations are not fully covered in any run and
+      about a third of the 93 substantive items are still short; most are plain
+      declarative statements (field-level constraints, named locations, cadence,
+      scope limits) and second-order checks. A run can overstate force: 5 rules
+      in one of three runs were written as MUST where the document gives a
+      confirmation outcome or an unbuilt capability (the other two runs had 0;
+      today's sidecars were flagged for 3 in the same session, and the counts
+      move with the judge). 9 of 35 extractions needed a second attempt (a
+      correction pass) and all passed; the main first-attempt anchor failure is
+      a short exact span that is not unique. v13 covered more on the five
+      documents (194 and 201 of 233) but one of its ten extractions was
+      quarantined; v14 gives up about five points of coverage for a smaller,
+      steadier output, and the cause of that gap was not isolated. Judges are
+      LLMs; the owner did not read the obligation list.
+    followups: >-
+      Post-1.0: tell the extractor to choose a span that occurs once in the
+      document; tighten force for confirmation outcomes and unbuilt capabilities;
+      recover the plain-statement coverage v13 had.
+    holdout: >-
+      The figures in `met` and the evidence above come from the five documents whose
+      extraction results shaped the v12 to v14 fixes (the prompt contains none of their
+      text, but the fixes were shaped by what they showed), so they are measured on
+      documents the contract was tuned against. A holdout was scored on 2026-11-15 on
+      five documents it was not tuned on (the single Go binary, verifier intent mode,
+      Codex rendering, managed-region integrity and Python exception scope),
+      one extraction each: fully covered 129 of 202 (64 percent) against 118 (58) for
+      today's sidecars; lost 33 against 53; MUST-type obligations covered 42 against 41
+      of 45; substantive items not fully covered 37 against 48 of 59; 0 unsupported
+      rules and 0 overstating force, against 1 and 4. The lead is smaller than on the
+      tuning set (6 points against 9; substantive misses down about a quarter against
+      about a third) and v14 loses on the short documents (the single Go binary minus 3,
+      Python exception scope minus 2, with 10 and 2 rules against today's 17 and 3).
+      It condenses small documents too far. Read "measurably better" in `basis`
+      against this. A claim about coverage may
+      cite the two measurements together and must say the contract does not capture
+      everything.
+    evidence: docs/internal/reviews/raw/2026-11-14-v14-benchmark/
+    holdout_evidence: docs/internal/reviews/raw/2026-11-15-v14-holdout/
 rejected:
   - prompt_version: v11
     rejected_at: "2026-09-18"
@@ -122,6 +193,49 @@ rejected:
       which is why this one is committed. The archived sidecars deliberately do
       NOT keep the `.edikt.yaml` suffix — a repo-wide glob for it counts the
       live corpus, and five archived rejects would silently read as 107.
+    remeasured_2026_11_14:
+      verdict: >-
+        STILL REJECTED, on a different and now content-only basis. The extractor
+        does not invent and its rule text is smaller than the sidecars in the
+        corpus today, but it leaves substantive obligations out, and it leaves
+        out slightly more of them than the sidecars it would replace.
+      standard: >-
+        Sidecars are replaced on every extraction; the prose is the source of
+        truth; only human-added fields (manual directives, suppressions,
+        approvals) are carried from an existing sidecar. So extraction is
+        judged against the prose, never against the previous sidecar, and the
+        upgrade path's pairing of old rules to new drafts is not a measure of
+        extraction quality. Owner's bar: nothing substantive left out, only
+        clutter; smaller, and enforceable by an LLM.
+      method: >-
+        Two runs of `gov reextract --force --skip-fixture-proof` on the same five
+        artifacts (run 1 planned four; GL-002 was not planned). 233 obligations
+        read from the prose by judges that saw no sidecar. Today's sidecar and
+        both runs scored blind against the prose and that list. The 91
+        obligations not fully covered by at least one sidecar were then judged
+        SUBSTANCE or CLUTTER without coverage labels.
+      measured: >-
+        0 of 249 rules unsupported by the prose. Rule text 21% (run 2) and 25%
+        (run 1) of the prose, against 27% today. 71 of the 91 items are
+        substance, 10 clutter, 7 duplicate, 3 aspirational. Substantive items not
+        fully covered: today's sidecars 49 of the 71 (27 lost, 13 weakened, 9
+        only in verification items); run 2 63 on the same five documents (30,
+        17, 16); on run 1's four documents today's 39, run 1 48, run 2 50. 23
+        substantive items are lost by today's sidecars and by every run,
+        among them ADR-035's field-level schema constraints.
+      not_reproduced: >-
+        The 2026-09-18 defects (unparseable YAML, blank-line anchor, bad quote)
+        did not appear. Every output parsed. Restore quarantined three of four
+        (run 1) and three of five (run 2) with "ambiguous retranslation
+        candidates", which is the upgrade path pairing old rules to new drafts,
+        and which is not counted here.
+      limits: >-
+        LLM judges; not every label was spot-checked; 7 to 14 percent of the
+        coverage pass's quotes do not match the sidecar word for word; the owner
+        did not read the obligation list; run 1 covers four artifacts; the runs
+        had the old sidecar at the output path, so a validation run should
+        extract with no prior sidecar present.
+      evidence: docs/internal/reviews/raw/2026-11-14-v11-remeasure/
   - prompt_version: v9
     rejected_at: "2026-09-18"
     scope: >-

@@ -36,6 +36,7 @@ package phaseb
 
 import (
 	"fmt"
+	"slices"
 	"sort"
 	"strings"
 
@@ -168,6 +169,9 @@ func BuildDeliveryMap(pairs []sidecar.Pair, tier3 map[string]bool) map[string][]
 			add(entryID(p.ArtifactID, 'd', i+1), gradeFor(class, false, d.Enforcement), d.ActorScope, d.Paths)
 		}
 		for i, ph := range sc.Prohibitions {
+			if slices.Contains(sc.SuppressedProhibitions, ph.Text) {
+				continue
+			}
 			add(entryID(p.ArtifactID, 'p', i+1), gradeFor(class, true, ph.Enforcement), ph.ActorScope, ph.Paths)
 		}
 	}

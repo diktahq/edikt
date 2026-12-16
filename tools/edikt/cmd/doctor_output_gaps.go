@@ -36,7 +36,7 @@ import (
 	"gopkg.in/yaml.v3"
 )
 
-// fallbackDescriptionMarker is the stable substring of the placeholder
+// fallbackDescriptionMarker is the stable prefix of the fallback label
 // phaseb.RenderSkill emits when a topic has no approved registry description.
 //
 // Deliberately a SUBSTRING and not a copy of the format string: duplicating the
@@ -44,7 +44,7 @@ import (
 // phaseb's rendered output still contains this marker, so the coupling is
 // checked rather than assumed (INV-014 — assert the resolved outcome, do not
 // restate the logic that produces it).
-const fallbackDescriptionMarker = "no approved registry description"
+const fallbackDescriptionMarker = "Rules from "
 
 // runOutputGapsCheck reports degraded compiled surfaces.
 //
@@ -86,11 +86,8 @@ func runOutputGapsCheck(projectRoot string, w io.Writer) (warns int, ran bool) {
 
 // skillsShippingFallbackDescription — the FIFTH check.
 //
-// `description:` is what the host matches a task against. When a topic has no
-// approved registry entry the skill still ships, with the routing field spent
-// on an instruction to run an admin command. The surface is not missing; it is
-// present and pointing at edikt's own backlog, which is worse than absent
-// because it looks like a description.
+// A record-derived label identifies the source rules, but still needs an
+// approved task-language description for the host's skill matching.
 func skillsShippingFallbackDescription(skillsDir string) []deliveryGap {
 	ents, err := os.ReadDir(skillsDir)
 	if err != nil {
@@ -107,7 +104,12 @@ func skillsShippingFallbackDescription(skillsDir string) []deliveryGap {
 			continue
 		}
 		total++
-		if strings.Contains(string(body), fallbackDescriptionMarker) {
+		// Inspect the routing field, not rule bodies that can discuss labels.
+		header, _, _ := strings.Cut(strings.TrimPrefix(string(body), "---\n"), "\n---")
+		var metadata struct {
+			Description string `yaml:"description"`
+		}
+		if yaml.Unmarshal([]byte(header), &metadata) == nil && strings.HasPrefix(metadata.Description, fallbackDescriptionMarker) {
 			degraded = append(degraded, strings.TrimPrefix(e.Name(), "edikt-"))
 		}
 	}
@@ -116,17 +118,13 @@ func skillsShippingFallbackDescription(skillsDir string) []deliveryGap {
 	}
 	sort.Strings(degraded)
 	return []deliveryGap{{
-		Title: fmt.Sprintf("%d of %d skill(s) ship a placeholder description", len(degraded), total),
+		Title: fmt.Sprintf("%d of %d skill(s) ship a record-derived fallback label", len(degraded), total),
 		Detail: []string{
 			strings.Join(degraded, ", "),
 			"run: edikt sidecar approve --list",
 		},
-		// The consequence the queue-based check states INACCURATELY: it says the
-		// topic renders with no description. It renders WITH one — an admin
-		// instruction, in the field the host routes on.
 		Consequence: "the skill still ships; its `description:` — what the host matches a task " +
-			"against — carries an approval instruction instead of what the topic covers, " +
-			"so the topic is discoverable only by accident",
+			"against — carries source record ids and a title rather than an approved task description",
 	}}
 }
 

@@ -82,7 +82,7 @@ The default template produces:
 ## Alternatives Considered
 ```
 
-The `## Decision` section is what the sidecar extractor reads to generate directives. Write it with MUST/NEVER language and literal code tokens for effective compilation. See [Writing good ADRs](/governance/writing-adrs) for guidance. In v0.6.0+ the prose template carries no in-body directives block — the generated directives land in the sibling sidecar shown under [Output](#output-v060).
+The `## Decision` section is what the sidecar extractor reads to generate directives. Write it with MUST/NEVER language and literal code tokens for effective compilation. See [Writing good ADRs](/governance/writing-adrs) for guidance. In v0.6.0+ the prose template carries no in-body directives block — the generated directives land in the sibling sidecar shown under [Output](#output-v0-6-0).
 
 ## Output (v0.6.0)
 

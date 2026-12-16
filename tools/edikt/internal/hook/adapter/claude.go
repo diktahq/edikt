@@ -39,6 +39,9 @@ import (
 // as an attempt to spawn an LLM CLI. Different concerns, similar-looking text.
 const HostID = "claude-code"
 
+// HostDir is the project-local configuration directory for this host.
+const HostDir = ".claude"
+
 // claudePayload is the wire shape. Every field is a pointer or a plain value
 // decoded from JSON, and the struct exists ONLY so encoding/json can populate
 // it — nothing outside this file ever sees it.
@@ -55,7 +58,6 @@ type claudePayload struct {
 	SubagentType   string         `json:"subagent_type"`
 	TaskID         string         `json:"task_id"`
 	TaskName       string         `json:"task_name"`
-	WorktreePath   string         `json:"worktree_path"`
 	TranscriptPath string         `json:"transcript_path"`
 	// AgentTranscriptPath is the SUBAGENT's own message stream, distinct from
 	// transcript_path (which is the PARENT session on every event that carries
@@ -79,18 +81,16 @@ type claudePayload struct {
 	// Payload.FilePath's own doc comment for why one Go field absorbs both.
 	FilePath string `json:"file_path"`
 
-	// ID/Name/Subject/Status/Result/ProposedPath/PathTop/Agent are top-level
-	// fallback spellings TaskCreated/TaskCompleted/WorktreeCreate/
-	// WorktreeRemove/SubagentStart read alongside their primary fields —
+	// ID/Name/Subject/Status/Result/Agent are top-level
+	// fallback spellings TaskCreated/TaskCompleted/SubagentStart read
+	// alongside their primary fields —
 	// see each Payload field's own doc comment for which hook reads which.
-	ID           string `json:"id"`
-	Name         string `json:"name"`
-	Subject      string `json:"subject"`
-	Status       string `json:"status"`
-	Result       string `json:"result"`
-	ProposedPath string `json:"proposed_path"`
-	PathTop      string `json:"path"`
-	Agent        string `json:"agent"`
+	ID      string `json:"id"`
+	Name    string `json:"name"`
+	Subject string `json:"subject"`
+	Status  string `json:"status"`
+	Result  string `json:"result"`
+	Agent   string `json:"agent"`
 
 	// AgentName is the FIRST spelling subagent-stop.sh's identity fallback
 	// tries (`for k in ("agent_name", "subagent_type", "tool_name",
@@ -170,7 +170,6 @@ func Parse(raw []byte) (Payload, error) {
 	}
 	p.TaskID = wire.TaskID
 	p.TaskName = wire.TaskName
-	p.WorktreePath = wire.WorktreePath
 	p.TranscriptPath = wire.TranscriptPath
 	p.AgentTranscriptPath = wire.AgentTranscriptPath
 	p.PromptID = wire.PromptID
@@ -181,8 +180,6 @@ func Parse(raw []byte) (Payload, error) {
 	p.Subject = wire.Subject
 	p.Status = wire.Status
 	p.Result = wire.Result
-	p.ProposedPath = wire.ProposedPath
-	p.TopLevelPath = wire.PathTop
 	p.SubagentTypeField = wire.SubagentType
 	p.AgentField = wire.Agent
 	p.AgentNameField = wire.AgentName
@@ -365,7 +362,6 @@ var presenceMap = map[string]string{
 	"subagent_type":          "AgentType",
 	"task_id":                "TaskID",
 	"task_name":              "TaskName",
-	"worktree_path":          "WorktreePath",
 	"transcript_path":        "TranscriptPath",
 	"agent_transcript_path":  "AgentTranscriptPath",
 	"prompt_id":              "PromptID",
@@ -772,7 +768,7 @@ func isSpace(c byte) bool {
 // InstructionsLoaded, …) the banner is the top-level systemMessage alone,
 // which is the most the host will read on those events.
 func AbsenceBanner(hookName, event string) (string, error) {
-	msg := "⚠ edikt: edikt not found on any trusted discovery rung — hook " +
+	msg := "⚠ edikt: launcher not found in any trusted location — hook " +
 		hookName + " did not run (cause: binary-absent). Run /edikt:doctor to diagnose."
 	reply := map[string]any{"systemMessage": msg}
 	if AcceptsHookSpecificOutput(event) {
@@ -857,10 +853,6 @@ func EvaluatorModelAllowed(model string) bool {
 	}
 	return false
 }
-
-// EvaluatorModelDefault is the fallback this host uses when the configured
-// model is absent or off the allowlist.
-const EvaluatorModelDefault = "sonnet"
 
 // MarshalPythonIndent2 is MarshalPythonCompact's sibling for the two artifacts
 // phase-end-detector writes to DISK rather than to the protocol channel — the
@@ -965,6 +957,9 @@ type continueSystemMessageReply struct {
 // InstructionFileKey is the casefolded basename of the host's per-project
 // instruction file, which carries managed regions at any depth.
 const InstructionFileKey = "claude.md"
+
+// AgentsInstructionFileKey is the casefolded basename of the Codex instruction file.
+const AgentsInstructionFileKey = "agents.md"
 
 // SettingsFileKey is the casefolded basename of the host's settings file.
 const SettingsFileKey = "settings.json"

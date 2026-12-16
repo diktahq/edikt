@@ -48,6 +48,8 @@
 //	                           resolved.
 //	corpus-load-error       — sidecar.Discover failed outright, or one or
 //	                           more pairs failed to load/parse.
+//	artifact-status-excluded — a requested artifact's status excludes it
+//	                           from the compiled corpus.
 //	item-validation-failed  — one or more items failed buildItem's
 //	                           idvalidate check.
 //	ceiling-exceeded        — stale count exceeds phasea.ceiling.
@@ -63,7 +65,8 @@
 //	                           closed and its sidecar has moved since.
 //
 // invalid-config, prompt-version-unknown and the --artifact/--artifacts
-// resolution refusals (sidecar-absent-on-request, an unknown path) journal
+// resolution refusals (sidecar-absent-on-request, artifact-status-excluded,
+// an unknown path) journal
 // with the PlanIDUnresolved sentinel (plan_types.go): each refuses before a
 // real corpus_hash/config_hash pair can be computed at all. Every other cause
 // journals a real, content-derived plan_id — plan-id-terminal the terminal
@@ -91,6 +94,9 @@ const (
 
 // PlanOptions configures one Plan() call.
 type PlanOptions struct {
+	// Retranslate is set by explicit wording re-extraction, never by stale detection.
+	Retranslate bool
+
 	// ProjectRoot is the tree to plan against. Empty means the current
 	// working directory (mirrors phasea.Task.ProjectRoot's own convention).
 	ProjectRoot string
@@ -288,7 +294,7 @@ func Plan(opts PlanOptions) (*PlanOutcome, error) {
 			req, rerr := requestedItem(root, cfg.Dirs(), a, promptVersion, true)
 			if rerr != nil {
 				msg := fmt.Sprintf("refusing to emit a plan: %s: %v", a, rerr)
-				if jerr := appendJournal(root, JournalRecord{Event: JournalEventRefuse, PlanID: PlanIDUnresolved, Items: 0, Cause: CauseCorpusLoadError}); jerr != nil {
+				if jerr := appendJournal(root, JournalRecord{Event: JournalEventRefuse, PlanID: PlanIDUnresolved, Items: 0, Cause: requestedItemErrorCause(rerr)}); jerr != nil {
 					msg = msg + fmt.Sprintf(" (additionally, the refusal itself could not be journaled: %v)", jerr)
 				}
 				return &PlanOutcome{ExitCode: ExitRefused, Message: msg}, errors.New(msg)
@@ -305,17 +311,17 @@ func Plan(opts PlanOptions) (*PlanOutcome, error) {
 		req, rerr := requestedItem(root, cfg.Dirs(), opts.Artifact, promptVersion, opts.Bootstrap)
 		if rerr != nil {
 			msg := fmt.Sprintf("refusing to emit a plan: --artifact %s: %v", opts.Artifact, rerr)
-			cause := CauseCorpusLoadError
-			if errors.Is(rerr, errSidecarAbsentOnRequest) {
-				cause = CauseSidecarAbsentOnRequest
-			}
-			if jerr := appendJournal(root, JournalRecord{Event: JournalEventRefuse, PlanID: PlanIDUnresolved, Items: 0, Cause: cause}); jerr != nil {
+			if jerr := appendJournal(root, JournalRecord{Event: JournalEventRefuse, PlanID: PlanIDUnresolved, Items: 0, Cause: requestedItemErrorCause(rerr)}); jerr != nil {
 				msg = msg + fmt.Sprintf(" (additionally, the refusal itself could not be journaled: %v)", jerr)
 			}
 			return &PlanOutcome{ExitCode: ExitRefused, Message: msg}, errors.New(msg)
 		}
 		items = []workItem{req}
 		loadErrs, validationErrs = nil, nil
+	}
+
+	for i := range items {
+		items[i].Retranslate = opts.Retranslate
 	}
 
 	// Narrow to --only BEFORE the budget check, so a targeted run is checked
@@ -646,6 +652,29 @@ func capturePinSnapshot(root, planID string, it workItem) error {
 // its own cause rather than filing it under a corpus load error.
 var errSidecarAbsentOnRequest = errors.New("sidecar absent on a requested extraction")
 
+// artifactStatusExcludedError distinguishes a status refusal from a corpus
+// discovery or load failure without changing the human-facing refusal text.
+type artifactStatusExcludedError struct {
+	artifact string
+	reason   string
+}
+
+func (e *artifactStatusExcludedError) Error() string {
+	return fmt.Sprintf("%s is excluded from the compiled corpus (%s); a requested extraction of an excluded artifact would produce a sidecar nothing reads", e.artifact, e.reason)
+}
+
+func requestedItemErrorCause(err error) string {
+	var excluded *artifactStatusExcludedError
+	switch {
+	case errors.As(err, &excluded):
+		return CauseArtifactStatusExcluded
+	case errors.Is(err, errSidecarAbsentOnRequest):
+		return CauseSidecarAbsentOnRequest
+	default:
+		return CauseCorpusLoadError
+	}
+}
+
 // errAbsentSidecarOnRequest is the message a human reads when a `requested`
 // extraction finds no sidecar. It states what is at risk and BOTH ways forward,
 // because a refusal that does not tell you how to proceed is an obstacle rather
@@ -693,7 +722,7 @@ func requestedItem(root string, dirs []string, artifact, promptVersion string, b
 		// just wrote, and only a clean verify lets it flip to accepted (#14).
 		admitProposed := bootstrap && before == nil && sidecar.IsProposedADR(p.Kind, p.ParentPath)
 		if excluded, why := statusExcluded(p); excluded && !admitProposed {
-			return workItem{}, fmt.Errorf("%s is excluded from the compiled corpus (%s); a requested extraction of an excluded artifact would produce a sidecar nothing reads", artifact, why)
+			return workItem{}, &artifactStatusExcludedError{artifact: artifact, reason: why}
 		}
 		if before == nil && !bootstrap {
 			return workItem{}, errAbsentSidecarOnRequest(artifact)

@@ -195,6 +195,8 @@ Accept a single user reply covering any subset. Skip the interview entirely when
 
 ### 3e. Quality check the drafted Statement section
 
+Rule sentences: modal wording anywhere, or any sentence under ## Decision (ADRs) or ## Statement (invariants).
+
 ### 4. Draft with Enforcement-Grade Language
 
 Before writing, ensure the invariant's Rule statement and Rationale meet enforcement quality. Invariants compile directly into non-negotiable governance directives — vague language here means vague enforcement.

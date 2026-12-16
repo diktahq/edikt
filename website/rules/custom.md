@@ -45,13 +45,15 @@ Every rule file in `.claude/rules/` is plain markdown you can edit directly. Add
 
 ## 3. Override an edikt template
 
-If you want to customize a rule pack for your whole team (not just one project), create a template override:
+If you want to customize a rule pack for your whole team (not just one project), create a pack override:
 
 ```text
-.edikt/templates/go.md
+.edikt/rules/go.md
 ```
 
-When `/edikt:init` runs, it checks `.edikt/templates/{name}.md` before reading the global template at `~/.edikt/templates/rules/`. If a project override exists, it uses that instead.
+When `/edikt:init` runs, it checks `.edikt/rules/{name}.md` before reading the global template at `~/.edikt/templates/rules/`. If a project override exists, it uses that instead. An override left at the older path `.edikt/templates/{name}.md` is still used, with a note to move it.
+
+An override replaces the built-in pack entirely. Adding rules to a built-in pack with an extension file (`rules.{name}.extend`) is not supported yet: to change a pack, copy it into the override and edit it.
 
 This lets you maintain a team-specific version of any edikt rule pack — committed to git, shared across engineers — while still getting updates for packs you haven't overridden.
 

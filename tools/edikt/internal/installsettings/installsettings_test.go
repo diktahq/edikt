@@ -7,13 +7,14 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 )
 
 const testTemplate = `{
   "permissions": {
-    "defaultMode": "askBeforeAllow",
+    "defaultMode": "default",
     "deny": [
       "Bash(sudo **)"
     ],
@@ -74,6 +75,79 @@ func TestSettingsWriteDeterminism(t *testing.T) {
 	second := run()
 	if string(first) != string(second) {
 		t.Fatalf("two runs produced different settings.json:\n--- first ---\n%s\n--- second ---\n%s", first, second)
+	}
+}
+
+// Exercise the real writer with an intact managed block carrying all three
+// historical values, then the shipped template. This covers the unmodified
+// install path through the real settings writer and managed-sidecar creation.
+func TestWrite_UpdatesHistoricalPermissionValues(t *testing.T) {
+	templatePath := filepath.Join("..", "..", "..", "..", "templates", "settings.json.tmpl")
+	raw, err := os.ReadFile(templatePath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var legacy map[string]interface{}
+	if err := json.Unmarshal(raw, &legacy); err != nil {
+		t.Fatal(err)
+	}
+	permissions := legacy["permissions"].(map[string]interface{})
+	permissions["defaultMode"] = "askBeforeAllow"
+	permissions["deny"] = append(permissions["deny"].([]interface{}), "WebFetch(http://**)")
+	permissions["allow"] = append(permissions["allow"].([]interface{}), "WebFetch(https://**)")
+	legacyJSON, err := json.Marshal(legacy)
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := t.TempDir()
+	legacyTemplate := filepath.Join(dir, "legacy-settings.json.tmpl")
+	if err := os.WriteFile(legacyTemplate, legacyJSON, 0o600); err != nil {
+		t.Fatal(err)
+	}
+	opts := Options{
+		TemplatePath: legacyTemplate,
+		SettingsPath: filepath.Join(dir, ".claude", "settings.json"),
+		SidecarPath:  filepath.Join(dir, ".edikt", "state", "settings-managed.json"),
+		HookDir:      "/opt/edikt/hooks",
+		BackupHome:   t.TempDir(),
+	}
+	for _, path := range []string{legacyTemplate, templatePath} {
+		opts.TemplatePath = path
+		if skipped, err := Write(opts); err != nil || skipped {
+			t.Fatalf("Write(%s): skipped=%v, err=%v", path, skipped, err)
+		}
+	}
+	written, err := os.ReadFile(opts.SettingsPath)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var result struct {
+		Permissions struct {
+			DefaultMode string   `json:"defaultMode"`
+			Deny        []string `json:"deny"`
+			Allow       []string `json:"allow"`
+		} `json:"permissions"`
+	}
+	if err := json.Unmarshal(written, &result); err != nil {
+		t.Fatal(err)
+	}
+	if result.Permissions.DefaultMode != "default" {
+		t.Errorf("defaultMode = %q, want default", result.Permissions.DefaultMode)
+	}
+	for _, rules := range [][]string{result.Permissions.Deny, result.Permissions.Allow} {
+		for _, rule := range rules {
+			if strings.HasPrefix(rule, "WebFetch(") {
+				t.Errorf("obsolete WebFetch entry survived: %s", rule)
+			}
+		}
+	}
+	for _, rule := range []string{"Bash(curl http://**)", "Bash(wget http://**)"} {
+		if !slices.Contains(result.Permissions.Deny, rule) {
+			t.Errorf("required deny missing: %s", rule)
+		}
+	}
+	if !slices.Contains(result.Permissions.Allow, "WebSearch") {
+		t.Error("WebSearch allow missing")
 	}
 }
 
@@ -291,9 +365,17 @@ func TestManagedSidecarPermissionsAndHash(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	var got managedSidecar
-	if err := json.Unmarshal(sidecarData, &got); err != nil {
+	var state managedSidecarFile
+	if err := json.Unmarshal(sidecarData, &state); err != nil {
 		t.Fatalf("sidecar is not valid JSON: %v", err)
+	}
+	rawEntry, ok := state.Entries[resolvedTestPath(t, dest)]
+	if state.Version != 2 || len(state.Entries) != 1 || !ok {
+		t.Fatalf("sidecar does not record the resolved settings target: %s", sidecarData)
+	}
+	var got managedSidecar
+	if err := json.Unmarshal(rawEntry, &got); err != nil {
+		t.Fatal(err)
 	}
 	if got.SentinelVersion != 1 {
 		t.Errorf("sentinel_version = %d, want 1", got.SentinelVersion)
@@ -324,18 +406,14 @@ func TestManagedSidecarPermissionsAndHash(t *testing.T) {
 
 // TestManagedSidecarWriteFailureIsFatal pins the constraint that the
 // sidecar write failing must be FATAL, not a swallowed `|| true` the way
-// install.sh:911 used to. It points the sidecar at a path whose parent is
-// a file (not a directory), so the write structurally cannot succeed.
+// install.sh:911 used to. Its record is absent at preflight; the settings
+// write creates a file where the record writer then needs a directory.
 func TestManagedSidecarWriteFailureIsFatal(t *testing.T) {
 	tmplPath := writeTestTemplate(t, t.TempDir())
 	claudeDir := t.TempDir()
 	dest := filepath.Join(claudeDir, "settings.json")
 
-	blocker := filepath.Join(claudeDir, "blocker-file")
-	if err := os.WriteFile(blocker, []byte("x"), 0o644); err != nil {
-		t.Fatal(err)
-	}
-	sidecar := filepath.Join(blocker, "settings-managed.json")
+	sidecar := filepath.Join(dest, "state", "settings-managed.json")
 
 	_, err := Write(Options{TemplatePath: tmplPath, SettingsPath: dest, SidecarPath: sidecar, HookDir: "/opt/edikt/hooks", BackupHome: t.TempDir()})
 	if err == nil {
@@ -428,7 +506,7 @@ func TestWrite_RefusesWhenTheFileCarriesNonTemplateHooks(t *testing.T) {
 	if len(nerr.Entries) != 1 || !strings.Contains(nerr.Entries[0], "my-own-guard.sh") {
 		t.Fatalf("the refusal must name the entries at risk, got %v", nerr.Entries)
 	}
-	for _, want := range []string{"--repair", "--force", "REPLACES the whole file"} {
+	for _, want := range []string{"--repair", "--force", "REPLACES the project hooks block"} {
 		if !strings.Contains(nerr.Error(), want) {
 			t.Errorf("the refusal must offer %q:\n%s", want, nerr.Error())
 		}
@@ -443,7 +521,7 @@ func TestWrite_RefusesWhenTheFileCarriesNonTemplateHooks(t *testing.T) {
 	}
 }
 
-// --force is the documented way through, and it does overwrite.
+// --force is the documented way to overwrite the project hooks block.
 func TestWrite_ForceOverwritesAndSaysNothingElse(t *testing.T) {
 	tmplPath := writeTestTemplate(t, t.TempDir())
 	dir := t.TempDir()
@@ -457,7 +535,7 @@ func TestWrite_ForceOverwritesAndSaysNothingElse(t *testing.T) {
 	}
 	after, _ := os.ReadFile(dest)
 	if strings.Contains(string(after), "mine.sh") {
-		t.Fatal("--force is a wholesale overwrite; the fixture asserts that, so the user is told the truth")
+		t.Fatal("--force must replace project hooks")
 	}
 	if !strings.Contains(string(after), "session-start.sh") {
 		t.Fatalf("the template's own hooks must be written:\n%s", after)
@@ -475,7 +553,6 @@ func TestWrite_TemplateOnlyFileAndFreshInstallDoNotRefuse(t *testing.T) {
 	}{
 		{"fresh install, no file", "", false},
 		{"exactly the template's hooks", `{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"/opt/edikt/hooks/session-start.sh"}]}]}}`, true},
-		{"unparseable file", "{not json", true},
 	} {
 		t.Run(c.name, func(t *testing.T) {
 			dir := t.TempDir()
@@ -519,5 +596,114 @@ func TestPortableHookDir(t *testing.T) {
 				t.Fatalf("the portable form %q fails ValidateHookDir: %v", got, err)
 			}
 		})
+	}
+}
+
+func TestWriteRetiresOnlyStockWorktreeHooks(t *testing.T) {
+	for _, tc := range []struct {
+		name, edit string
+	}{
+		{"stock", ""},
+		{"user path", "/custom"},
+		{"suffix", " --my-arg"},
+		{"matcher", "matcher"},
+		{"extra hook", "second"},
+		{"custom prompt", "prompt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			dir := t.TempDir()
+			opts := Options{TemplatePath: writeTestTemplate(t, dir), SettingsPath: filepath.Join(dir, "settings.json"), SidecarPath: filepath.Join(dir, "record.json"), HookDir: "/opt/edikt/hooks", BackupHome: dir}
+			stock := `{"hooks":{"WorktreeCreate":[{"hooks":[{"type":"command","command":"/opt/edikt/hooks/worktree-create.sh"}]}],"WorktreeRemove":[{"hooks":[{"type":"command","command":"/opt/edikt/hooks/worktree-remove.sh"}]}]}}`
+			switch tc.edit {
+			case "prompt":
+				stock = `{"hooks":{"SessionStart":[{"hooks":[{"type":"prompt","prompt":"keep me"}]}]}}`
+			case "matcher":
+				stock = strings.Replace(stock, `[{"hooks"`, `[{"matcher":"custom","hooks"`, 1)
+			case "second":
+				stock = strings.Replace(stock, `[{"type"`, `[{"type":"command","command":"custom"},{"type"`, 1)
+			case "/custom":
+				stock = strings.Replace(stock, opts.HookDir, tc.edit, 1)
+			case " --my-arg":
+				stock = strings.Replace(stock, ".sh", ".sh"+tc.edit, 1)
+			}
+			if err := os.WriteFile(opts.SettingsPath, []byte(stock), 0600); err != nil {
+				t.Fatal(err)
+			}
+			_, err := Write(opts)
+			after, readErr := os.ReadFile(opts.SettingsPath)
+			if readErr != nil {
+				t.Fatal(readErr)
+			}
+			if tc.edit == "" {
+				if err != nil || strings.Contains(string(after), "Worktree") || !strings.Contains(string(after), "SessionStart") {
+					t.Fatalf("stock upgrade: %v, %s", err, after)
+				}
+				return
+			}
+			var refusal *NonTemplateEntriesError
+			if !errors.As(err, &refusal) || string(after) != stock {
+				t.Fatalf("wanted unchanged file and refusal, got %v, %s", err, after)
+			}
+		})
+	}
+}
+
+func TestWriteRefusesUnparseableSettings(t *testing.T) {
+	for _, body := range []string{"{not json", "null", "{}{}"} {
+		dir := t.TempDir()
+		opts := Options{TemplatePath: writeTestTemplate(t, dir), SettingsPath: filepath.Join(dir, "settings.json"), SidecarPath: filepath.Join(dir, "record.json"), HookDir: "/opt/edikt/hooks", BackupHome: dir}
+		if err := os.WriteFile(opts.SettingsPath, []byte(body), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := Write(opts); err == nil {
+			t.Fatalf("overwrote unreadable settings %q", body)
+		}
+		if got, err := os.ReadFile(opts.SettingsPath); err != nil || string(got) != body {
+			t.Fatalf("refusal changed settings: %s (%v)", got, err)
+		}
+	}
+}
+
+func TestPreserveCustomGroupOnStockHook(t *testing.T) {
+	for _, field := range []string{`"matcher":"only-my-files"`, `"if":"Edit(foo)"`, `"extension":{"custom":true}`} {
+		dir := t.TempDir()
+		opts := Options{SettingsPath: filepath.Join(dir, "settings.json"), TemplatePath: writeTestTemplate(t, dir), HookDir: "/opt/edikt/hooks", BackupHome: dir, SidecarPath: filepath.Join(dir, "metadata")}
+		content := strings.ReplaceAll(testTemplate, "${EDIKT_HOOK_DIR}", opts.HookDir)
+		content = strings.Replace(content, `"SessionStart": [`+"\n      {", `"SessionStart": [{`+field+",", 1)
+		if err := os.WriteFile(opts.SettingsPath, []byte(content), 0600); err != nil {
+			t.Fatal(err)
+		}
+		_, err := Write(opts)
+		var refused *NonTemplateEntriesError
+		if !errors.As(err, &refused) {
+			t.Errorf("custom group %s: %v", field, err)
+		}
+		if after, err := os.ReadFile(opts.SettingsPath); err != nil || string(after) != content {
+			t.Error("original settings changed")
+		}
+	}
+}
+
+func TestFirstGlobalWriteProtectsExistingPermissions(t *testing.T) {
+	dir := t.TempDir()
+	opts := Options{SettingsPath: filepath.Join(dir, "settings.json"), TemplatePath: writeTestTemplate(t, dir), HookDir: "/opt/edikt/hooks", BackupHome: dir, SidecarPath: filepath.Join(dir, "metadata"), UserScope: true}
+	content := `{"permissions":{"deny":["Read(secret)"]},"hooks":{"PreToolUse":[{"hooks":[{"type":"command","command":"custom.sh"}]}]}}`
+	if err := os.WriteFile(opts.SettingsPath, []byte(content), 0600); err != nil {
+		t.Fatal(err)
+	}
+	_, err := Write(opts)
+	var refused *PermissionsEditedError
+	if !errors.As(err, &refused) {
+		t.Errorf("want permission refusal, got %v", err)
+	}
+	if after, err := os.ReadFile(opts.SettingsPath); err != nil || string(after) != content {
+		t.Error("original settings changed")
+	}
+	opts.OverwritePermissions = true
+	if _, err := Write(opts); err != nil {
+		t.Fatal(err)
+	}
+	if after, err := os.ReadFile(opts.SettingsPath); err != nil || !strings.Contains(string(after), "custom.sh") {
+		t.Error("custom user hook lost")
 	}
 }

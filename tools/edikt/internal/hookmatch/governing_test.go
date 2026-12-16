@@ -120,3 +120,24 @@ globs:
 		t.Fatalf("a directive reachable through two globs must be counted once, got %d: %+v", len(res.Entries), res.Entries)
 	}
 }
+
+func TestGoverningMatcherUsesOneMapPerScan(t *testing.T) {
+	root := writeGoverningFixture(t)
+	match := NewGoverningMatcher(root)
+	first := match("src/x.go")
+	if len(first.Entries) != 3 || first.MapHash == "" {
+		t.Fatalf("initial map did not resolve: %+v", first)
+	}
+	if err := os.WriteFile(DeliveryMapPath(root), []byte("globs: ["), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	if other := match("README.md"); other.Outcome != OutcomeNoMatch || other.MapHash != first.MapHash || len(other.Entries) != 0 {
+		t.Fatalf("second path must use the same map with independent results: %+v", other)
+	}
+	if next := match("src/y.go"); len(next.Entries) != 3 || next.NormPath != "src/y.go" {
+		t.Fatalf("later path did not use original map: %+v", next)
+	}
+	if fresh := NewGoverningMatcher(root)("src/x.go"); fresh.Outcome != OutcomeIndexCorrupt {
+		t.Fatalf("next scan did not see corrupted map: %+v", fresh)
+	}
+}

@@ -69,7 +69,7 @@
       "type": "object",
       "additionalProperties": false,
       "required": ["added", "removed", "modified"],
-      "description": "Sandbox tree diff (relative paths only) between the state immediately before and immediately after this scenario ran — the mechanism this spec uses for F-074-class side-effect-only observables (worktree-create.sh's governance copy, a timestamped ledger line's JSONL append, task-created.sh's ledger entry) that no stdout assertion can see.",
+      "description": "Sandbox tree diff (relative paths only) between the state immediately before and immediately after this scenario ran — the mechanism this spec uses for F-074-class side-effect-only observables (a timestamped ledger line's JSONL append, task-created.sh's ledger entry) that no stdout assertion can see.",
       "properties": {
         "added": {
           "type": "array",

@@ -118,7 +118,8 @@ Controls pre-flight validation and phase-end evaluation in the plan command.
 | `evaluator.phase-end` | `true` | `true`, `false` | Phase-end evaluation — verifies completed work meets acceptance criteria |
 | `evaluator.mode` | `headless` | `headless`, `subagent` | `headless` runs a separate `claude -p` (zero shared context, works in CI). `subagent` runs within the session (faster, partial isolation). |
 | `evaluator.max-attempts` | `5` | positive integer | Max phase retries before marking phase as `stuck` with human decision prompt |
-| `evaluator.model` | `sonnet` | `sonnet`, `opus`, `haiku` | Model for headless evaluator invocation |
+| `evaluator.model` | `inherit` | Supported Claude Code evaluator model or `inherit` | The headless evaluator uses the host default when omitted. |
+| `extractor.model` | `inherit` | `inherit` or an explicit model ID | The extractor inherits the dispatching session by default. |
 
 See [Evaluator](/governance/evaluator) for the headless vs subagent comparison table.
 
@@ -147,6 +148,7 @@ Controls how `/edikt:sdlc:artifacts` generates design blueprints.
 | Key | Default | Description |
 |-----|---------|-------------|
 | `agents.custom` | `[]` | List of agent slugs to skip on `/edikt:upgrade`. Use for agents you've customized or created yourself. |
+| `agents.declined` | `[]` | Optional agents you turned down at `/edikt:upgrade`. Not installed, and not offered again. `/edikt:agents add` removes the slug. |
 
 ### `gates.*` — Quality gate severity per agent
 
@@ -193,7 +195,7 @@ Override for projects with custom or component-coded artifact-ID schemes.
 
 | Key | Default | Valid values | Description |
 |-----|---------|-------------|-------------|
-| `defaults.plan_model` | `claude-sonnet-4-6` | model identifier | Plan-level default model. Plans inherit this when no `model:` is set in plan frontmatter; per-phase `model:` overrides it. |
+| `defaults.plan_model` | unset | Model supported by your harness | Explicit phase and plan settings take priority. Otherwise the session model applies. |
 
 ### `hooks.*` — Git hook control
 
@@ -260,3 +262,23 @@ These override config values at runtime without changing the file.
 - [/edikt:init](/commands/init) — set up a new project or validate your environment
 - [/edikt:doctor](/commands/doctor) — validate governance health
 - [Configurable Features](/governance/features) — what each feature toggle does
+
+## Governance review modes
+
+`review.mode: standard|off` governs requests, phase end and CI. The separate
+`review.loop: standard|off` governs agent worktree lanes (worktree plus lane in
+session; explicit `--lane` in the launcher). Absent loop follows mode; an explicit
+loop value wins in either direction. Standard sends binding findings back for
+fixes; off skips dispatch. Loop off is recorded as “loop review off”, never clean.
+
+Both keys come from committed config at the diff base. Working-tree or HEAD
+edits do not apply. The owner's terminal can override them with
+`edikt review set-mode <standard|off>` or the separate `--scope loop` override.
+CI ignores local owner overrides. `/edikt:config` and `/edikt:doctor` show both
+values and their winning sources.
+
+Init asks once for each mode. Upgrade asks when no review block exists.
+Read-only detection shows named signals and recommends an answer; only owner
+confirmation writes config. An unanswered interview writes nothing and reports
+that loop follows mode. Each standard loop round costs about 34k invariant
+tokens; existing rounds and token budgets still apply.

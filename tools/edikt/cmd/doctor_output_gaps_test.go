@@ -8,6 +8,7 @@ import (
 	"testing"
 
 	"github.com/diktahq/edikt/tools/edikt/internal/phaseb"
+	"github.com/diktahq/edikt/tools/edikt/internal/sidecar"
 )
 
 // TestFallbackMarkerStillMatchesWhatPhasebEmits is the DRIFT GUARD.
@@ -17,7 +18,21 @@ import (
 // resolved outcome (the rendered surface contains the marker) rather than
 // restating the format, per INV-014.
 func TestFallbackMarkerStillMatchesWhatPhasebEmits(t *testing.T) {
-	rendered := phaseb.RenderSkill(phaseb.SkillView{Topic: "tooling"}) // no Description
+	root := t.TempDir()
+	parent := filepath.Join(root, "rule.md")
+	if err := os.WriteFile(parent, []byte("# Tooling rules\n"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+	_, err := phaseb.Merge(root, []sidecar.Pair{{ArtifactID: "ADR-001", ParentPath: parent,
+		Sidecar: &sidecar.Sidecar{Topic: "tooling", Directives: []sidecar.Directive{{Text: "Use tools."}}}}}, phaseb.Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	body, err := os.ReadFile(filepath.Join(root, ".claude", "skills", "edikt-tooling", "SKILL.md"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	rendered := string(body)
 	if !strings.Contains(rendered, fallbackDescriptionMarker) {
 		t.Fatalf("phaseb no longer emits %q for an unapproved description; the "+
 			"compiled-surface check silently stopped detecting it:\n%s",
@@ -46,8 +61,7 @@ func writeSkill(t *testing.T, root, topic, desc string) {
 // TestFifthCheckFiresOnAPlaceholderSkill — POSITIVE CONTROL.
 func TestFifthCheckFiresOnAPlaceholderSkill(t *testing.T) {
 	root := t.TempDir()
-	writeSkill(t, root, "tooling", "edikt governance for the tooling topic ("+
-		fallbackDescriptionMarker+" — run `bin/edikt sidecar approve`)")
+	writeSkill(t, root, "tooling", fallbackDescriptionMarker+"ADR-001: Tooling rules")
 	writeSkill(t, root, "release", "Planning or performing a release.")
 
 	gaps := skillsShippingFallbackDescription(filepath.Join(root, ".claude", "skills"))
@@ -64,7 +78,7 @@ func TestFifthCheckFiresOnAPlaceholderSkill(t *testing.T) {
 	// The corrected consequence: NOT "renders with no description".
 	if strings.Contains(g.Consequence, "no description") {
 		t.Error("consequence still says the topic renders with no description; " +
-			"it renders WITH an approval instruction in the routing field")
+			"it renders WITH a record-derived label in the routing field")
 	}
 	if !strings.Contains(g.Consequence, "description") ||
 		!strings.Contains(g.Consequence, "host") {
@@ -79,6 +93,19 @@ func TestFifthCheckSilentWhenEveryDescriptionIsApproved(t *testing.T) {
 	root := t.TempDir()
 	writeSkill(t, root, "tooling", "Designing edikt's binaries and dev helpers.")
 	writeSkill(t, root, "release", "Planning or performing a release.")
+	// A delivered rule can mention fallback labels without making the skill's
+	// approved frontmatter a fallback description.
+	path := filepath.Join(root, ".claude", "skills", "edikt-tooling", "SKILL.md")
+	f, err := os.OpenFile(path, os.O_APPEND|os.O_WRONLY, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := f.WriteString("\nRules from <record ids>: <title> is the fallback format.\n"); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.Close(); err != nil {
+		t.Fatal(err)
+	}
 	if gaps := skillsShippingFallbackDescription(filepath.Join(root, ".claude", "skills")); gaps != nil {
 		t.Errorf("approved descriptions must not report a gap; got %v", gaps)
 	}

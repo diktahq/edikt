@@ -63,13 +63,7 @@ var indexTmplSrc string
 // TopicView is the data passed to the topic template.
 type TopicView struct {
 	Name string
-	// Description is the topic's APPROVED registry line from
-	// .edikt/topics.yaml, rendered VERBATIM. Empty means no human has
-	// approved a description for this topic yet; the template says so
-	// explicitly rather than omitting the line, because a missing
-	// description and an approved-but-blank one must not look the same
-	// (INV-013). Nothing in this package may rewrite, wrap, truncate, or
-	// re-derive it (SSP-002).
+	// Description is the approved registry line or the record-derived label.
 	Description string
 	// Paths is the compiled scope: either the union of the contributing
 	// sidecars' declared code globs, or the single unrestricted glob when
@@ -162,9 +156,13 @@ type IndexView struct {
 // TopicIndexRow is one topic and its pinned description.
 type TopicIndexRow struct {
 	Topic string
-	// Description is verbatim registry content, or empty when no approved
-	// entry exists for this topic.
+	// Description is the approved registry line or the record-derived label.
 	Description string
+	Roots       []string
+	Patterns    []string
+	More        int
+	RulesFile   string
+	SkillFile   string
 
 	// SkillOnly marks a topic whose scoped rules file was RETIRED to a skill
 	// package, so no .claude/rules/governance/<topic>.md exists for it.

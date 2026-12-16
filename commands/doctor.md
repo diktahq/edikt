@@ -1,6 +1,8 @@
 ---
 name: doctor
 description: "Validate governance setup and report actionable warnings"
+tier_2_dependency: "edikt review"
+on_absent: skip-with-warning
 effort: normal
 context: fork
 allowed-tools:
@@ -200,18 +202,18 @@ ls .claude/agents/*.md 2>/dev/null
 - `[--] No agents installed` — suggest `/edikt:init` or `/edikt:agents suggest`
 - For each agent, check if it's customized:
   - Contains `<!-- edikt:custom -->` → note as "custom"
-  - Listed in `.edikt/config.yaml` `agents.custom` → note as "custom (config)"
+  - Listed in `.edikt/config.yaml` `agents.custom` AND its file exists → note as "custom (config)"
   - Report: `[ok] {n} agents installed ({m} custom, {k} default)`
+- `agents.custom` and `agents.declined` mean different things. `agents.custom` is for agents the user customised, so an entry with no file at `.claude/agents/{slug}.md` is not "custom (config)": 0.9.1 wrote declined agents there. Report `[!!] agents.custom lists {slug} but .claude/agents/{slug}.md does not exist — /edikt:upgrade moves it to agents.declined`.
+- For each slug in `agents.declined` with no file: it was declined, not lost. Report `[--] {slug} declined (agents.declined)`, never as missing or custom. For a slug in `agents.declined` whose file exists: `[!!] {slug} is in agents.declined but installed — /edikt:upgrade removes the stale entry`.
 
 **Extensibility:**
 - Check `.edikt/templates/` for template overrides:
   - For each file found: `[ok] Template override: {name}.md`
 - Check `.edikt/rules/` for rule overrides:
   - For each file found: `[ok] Rule override: {name}.md`
-- Check `rules.{name}.extend` in config for rule extensions:
-  - For each configured: check if the extension file exists
-  - `[ok] Rule extension: {name} + {extend_file}`
-  - `[!!] Rule extension configured but file missing: {extend_file}`
+- Check `rules.{name}.extend` in config: extension files are not supported yet, so a configured one is not applied
+  - For each configured: `[!!] Rule extension configured but not applied: {extend_file} — to change a pack, copy it to .edikt/rules/{name}.md and edit there`
 
 **Project templates:**
 
@@ -261,20 +263,22 @@ done
 ```
 
 - `[ok] Reference templates installed ({n}/6)` if all six are present.
-- `[!!] Reference templates incomplete ({n}/6 found) — run curl -fsSL https://github.com/diktahq/edikt/releases/download/v0.9.1/install.sh | bash to reinstall` if any are missing.
+- `[!!] Reference templates incomplete ({n}/6 found) — run curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash to reinstall` if any are missing.
 
 **Compiled governance:**
-- Read the render manifest at `.claude/rules/governance/manifest.yaml`. It is the enumeration of what compile produced; the four checks below are asked of THAT set, not of a directory listing.
+- Read the render manifest at `.claude/rules/governance/manifest.yaml`. It is the enumeration of what compile produced; the five checks below are asked of THAT set, not of a directory listing.
   - **Registry present** — `.edikt/topics.yaml` exists and every topic the corpus uses has an approved description (a pending entry is reported with its count, never treated as approved).
   - **Index fresh** — the manifest's recorded hash for `directive-index.yaml` matches the bytes on disk.
   - **Skills installed** — every `kind: skill-package` surface the manifest lists is present and readable.
   - **Ambient under budget** — the ambient core is at or under its token ceiling, stated as chars/4 rather than tokens, with the instrument named in the output.
+  - **Route health** — reports any `paths:` glob that matches no file in the project, and any active record that no surface delivers (not the ambient core, a topic file or a skill package). Retired and proposed records are never reported. A project that scopes no paths reports nothing and says so; with no compiled governance, or an unreadable manifest, the check prints that it was not run and why.
+  - **Over-broad path globs** — reports each active record’s glob matching at least 20% of git-tracked files, with its record and integer percentage; exempts a topic whose union of globs has only one entry. If tracked files cannot be measured, it says the check was not run.
 - `[ok] Compiled governance — ambient core + {n} topic files + {m} skill packages` when the manifest resolves
 - `[!!] No compiled governance — run /edikt:gov:compile` if governance.md missing
 - **Compile schema version check.** The current schema is `COMPILE_SCHEMA_VERSION = 3`, declared at the top of `commands/gov/compile.md`. For generated `governance.md`:
   - Read `compile_schema_version` from YAML frontmatter.
   - If `< 3`: `[!!] Governance compiled with schema v{n} (current: v3) — run /edikt:gov:compile to regenerate`
-  - If `> 2`: `[!!] Governance compiled with schema v{n} — installed edikt only supports v2. Upgrade edikt: curl -fsSL https://github.com/diktahq/edikt/releases/download/v0.9.1/install.sh | bash`
+  - If `> 3`: `[!!] Governance compiled with schema v{n} — installed edikt only supports v3. Upgrade edikt: curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash`
   - If equal: no output (covered by the `[ok]` line above)
   - Note: `compiled_by` and `compiled_at` HTML comments are informational only. NEVER check them programmatically or use them to determine staleness.
 - For each topic file in `governance/`, check `paths:` frontmatter exists:
@@ -358,7 +362,7 @@ Probe the phase-end evaluator's runtime health. The evaluator defaults to headle
 
 1. **Config mode:**
    ```bash
-   MODE=$(grep -A1 '^evaluator:' .edikt/config.yaml 2>/dev/null | grep 'mode:' | awk '{print $2}' | tr -d '"')
+   MODE=$(grep -A1 '^evaluator:' .edikt/config.yaml 2>/dev/null | grep 'mode:' | awk '{print $(2)}' | tr -d '"')
    ```
    - If explicitly set: `[ok] Evaluator config.mode: {value}`
    - If absent (inferred default of `headless`): `[!!] Evaluator config.mode: headless (inferred default — not explicitly set) — run /edikt:config set evaluator.mode headless to make the choice explicit`
@@ -543,12 +547,65 @@ PRD/SPEC ARTIFACT HEALTH
 
 **edikt version:**
 ```bash
-INSTALLED=$(cat ~/.edikt/VERSION 2>/dev/null | tr -d '[:space:]' || echo "unknown")
-PROJECT=$(grep '^edikt_version:' .edikt/config.yaml | awk '{print $2}' | tr -d '"' || echo "unknown")
+# Resolve the launcher the way commands/upgrade.md 0y does: project-mode first, then PATH.
+EDIKT_BIN=""
+if [ -x ".edikt/bin/edikt" ]; then EDIKT_BIN=".edikt/bin/edikt"
+elif command -v edikt >/dev/null 2>&1; then EDIKT_BIN="edikt"; fi
+# The launcher's own version, then the active payload's VERSION file (the versioned layout
+# keeps it at current/, never at ~/.edikt/ itself). Test the variable after the pipeline:
+# `||` after a pipe never fires, because `tr` succeeds on empty input.
+# Only a value shaped like a version counts: `edikt version` can print the sentinel
+# `no version installed`, which `tr` squeezes into `noversioninstalled`. Anything else falls
+# through to the VERSION file, then to unknown.
+_ver_re='^v?[0-9]+(\.[0-9]+)*(-[0-9A-Za-z.]+)?$'
+INSTALLED=""
+[ -n "$EDIKT_BIN" ] && INSTALLED=$("$EDIKT_BIN" version 2>/dev/null | tr -d '[:space:]')
+printf '%s' "$INSTALLED" | grep -qE "$_ver_re" || INSTALLED=""
+if [ -z "$INSTALLED" ]; then
+  # The legacy flat layout is a last resort after the active payload.
+  _root="${EDIKT_ROOT:-${EDIKT_HOME:-$HOME/.edikt}}"
+  for _v in ".edikt/current/VERSION" "$_root/current/VERSION" "$_root/VERSION"; do
+    [ -r "$_v" ] || continue
+    INSTALLED=$(tr -d '[:space:]' < "$_v")
+    printf '%s' "$INSTALLED" | grep -qE "$_ver_re" && break
+    INSTALLED=""
+  done
+fi
+[ -z "$INSTALLED" ] && INSTALLED="unknown"
+# Same pipe trap as above: `|| echo unknown` never fires after `tr`, so test the variable.
+PROJECT=$(grep '^edikt_version:' .edikt/config.yaml 2>/dev/null | awk '{print $(2)}' | tr -d '"')
+[ -z "$PROJECT" ] && PROJECT="unknown"
+printf 'INSTALLED=%s\nPROJECT=%s\n' "$INSTALLED" "$PROJECT"
 ```
+
+Use the printed `INSTALLED=` and `PROJECT=` values for `{INSTALLED}` and `{PROJECT}` below; shell variables do not carry between blocks. `PROJECT=unknown` means the config has no `edikt_version:`.
+
+Also check that the binary is not older than the active payload. Read only the exit code, and tell "no launcher resolved" apart from "launcher older than the payload": an unresolved launcher makes no call at all.
+```bash
+# Each fenced block runs in its own shell, so resolve the launcher again here rather than
+# reading EDIKT_BIN from the version block above.
+EDIKT_BIN=""
+if [ -x ".edikt/bin/edikt" ]; then EDIKT_BIN=".edikt/bin/edikt"
+elif command -v edikt >/dev/null 2>&1; then EDIKT_BIN="edikt"; fi
+if [ -z "$EDIKT_BIN" ]; then
+  BIN_CHECK=missing
+else
+  EDIKT_INVOKER=/edikt:doctor "$EDIKT_BIN" version --check >/dev/null 2>&1; BIN_RC=$?
+  case "$BIN_RC" in
+    0)  BIN_CHECK=ok ;;
+    10) BIN_CHECK=older ;;
+    *)  BIN_CHECK="unchecked:${BIN_RC}" ;;
+  esac
+fi
+printf 'BIN_CHECK=%s\n' "$BIN_CHECK"
+```
+- `[ok] edikt binary is not older than the active payload` if `BIN_CHECK=ok`
+- `[!!] no edikt binary found (looked for .edikt/bin/edikt, then PATH) — install it: brew install edikt for Homebrew, otherwise curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash` if `BIN_CHECK=missing`
+- `[!!] edikt binary is older than the installed payload — upgrade the binary: brew upgrade edikt for a Homebrew install, otherwise re-run the installer (curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash). Check which edikt comes first on PATH: ~/.edikt/bin/edikt, linked from ~/.local/bin, shadows Homebrew's` if `BIN_CHECK=older` (exit 10)
+- `[!!] could not check the edikt binary against the payload (version --check exited {BIN_RC}) — it may be too old to know --check; if so, upgrade it as above` for any other `BIN_CHECK=unchecked:{BIN_RC}`
 - `[ok] edikt {PROJECT} (installed: {INSTALLED})` if versions match
 - `[!!] project on edikt {PROJECT}, installed is {INSTALLED} — run /edikt:upgrade` if they differ
-- `[!!] edikt_version not set in .edikt/config.yaml — run /edikt:upgrade` if key missing
+- `[!!] edikt_version not set in .edikt/config.yaml — run /edikt:upgrade` if `PROJECT=unknown`
 
 ### Decision Graph Checks
 
@@ -616,3 +673,11 @@ Note: Number all [!!] and [FAIL] items sequentially (#1, #2, #3...) so the user 
  Next: Fix the issues above, or say "fix #1, #3" to address specific items.
 ━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━━
 ```
+
+### Review modes
+
+Run `EDIKT_INVOKER=/edikt:doctor edikt review config` and show its output verbatim:
+both effective values and the winning source (base config, owner state, default,
+or review.mode fallback with its source). Working-tree config is not active.
+If the binary is absent or the call fails, report review modes unmeasured and
+show the diagnostic and `/edikt:upgrade` remedy; never report clean or guess a mode.

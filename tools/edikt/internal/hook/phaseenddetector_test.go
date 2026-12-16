@@ -49,6 +49,7 @@ func phaseEndSandbox(t *testing.T) (root, home string) {
 	t.Setenv("EDIKT_EVALUATOR_DRY_RUN", "")
 	t.Setenv("EDIKT_SKIP_SIDECAR_REGEN", "")
 	t.Setenv("EDIKT_DISABLE_POST_FLIGHT", "")
+	t.Setenv("EDIKT_UNATTENDED", "")
 
 	writeTestFile(t, filepath.Join(root, ".edikt", "config.yaml"),
 		"edikt_version: 0.8.0\nbase: docs\npaths:\n  plans: docs/plans\n")
@@ -416,8 +417,18 @@ func TestPhaseEndModelAllowlist(t *testing.T) {
 	if emit := readDispatchState(t, res).Emit; !strings.Contains(emit, "not in the allowlist") {
 		t.Fatalf("an off-allowlist model was accepted silently (emit=%q)", emit)
 	}
-	if got := readDispatchFile(t, res, "model"); got != adapter.EvaluatorModelDefault {
-		t.Fatalf("want the fallback model in the dispatch data, got %q", got)
+	assertHostDefault := func(res Result) {
+		t.Helper()
+		_ = readDispatchState(t, res)
+		path := filepath.Join(filepath.Dir(strings.TrimSpace(phaseEndText(res))), "model")
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("unexpected model file or stat error: %v", err)
+		}
+	}
+	assertHostDefault(res)
+	for _, config := range []string{"", "evaluator:\n  model: inherit\n", "evaluator:\n  phase-end: true\nextractor:\n  model: opus\n"} {
+		writeTestFile(t, filepath.Join(root, ".edikt", "config.yaml"), "base: docs\npaths:\n  plans: docs/plans\n"+config)
+		assertHostDefault(phaseEndDetector(phaseEndInvocation("Phase 1 is complete.")))
 	}
 }
 

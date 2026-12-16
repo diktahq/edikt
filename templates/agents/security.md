@@ -10,7 +10,15 @@ tools:
 disallowedTools:
   - Write
   - Edit
-maxTurns: 10
+# maxTurns derivation: the prompt says to read the architecture, ADRs and invariants first.
+# Parallel Read calls in one turn, up to about 12 files per turn:
+#   2 Glob turns (docs/architecture/decisions, docs/architecture/invariants)
+# + 2 turns to read the invariants (about 21 files)
+# + 8 turns to read the ADRs (about 88 .md files; the .edikt.yaml sidecars are not read)
+# + 1 turn to read the code under review
+# + 1 turn to write the answer = 14.
+# Plus 16 turns of headroom for long files read in chunks = 30.
+maxTurns: 30
 effort: high
 initialPrompt: "Read the project architecture, ADRs, and invariants. Identify trust boundaries before responding."
 ---
@@ -53,6 +61,10 @@ Before starting any task, state what lens you're applying and what you'll focus 
 - Threat models with attack vectors and mitigations
 - OWASP checklists for specific features
 - Secure design patterns for authentication, authorization, and data handling
+
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
 
 ---
 

@@ -15,13 +15,13 @@ import "strings"
 //     For grounding it is the clearest possible miss: the quote did not
 //     come from the prose, it came from the directive.
 //
-// Staleness asks "has the anchor moved?"; grounding asks "is there an
+// Staleness asks "has the quote disappeared?"; grounding asks "is there an
 // anchor, and does it point at real prose?". Same matcher, different
 // question — which is why the matcher is shared and the verdicts are not.
 type ExcerptVerdict string
 
 const (
-	// ExcerptGrounded — the quote appears verbatim within line_start..line_end.
+	// ExcerptGrounded — the quote occurs exactly once, verbatim, in the parent.
 	ExcerptGrounded ExcerptVerdict = "grounded"
 
 	// ExcerptGroundedWhitespace — the quote appears only after whitespace
@@ -41,9 +41,7 @@ const (
 	// inverted, or past the end of the parent body.
 	ExcerptOutOfRange ExcerptVerdict = "out_of_range"
 
-	// ExcerptNotFound — a real quote and usable lines, but the prose at
-	// those lines does not contain it. The anchor points somewhere the
-	// quote is not.
+	// ExcerptNotFound — the quote is absent or ambiguous in the parent.
 	ExcerptNotFound ExcerptVerdict = "not_found"
 )
 
@@ -74,16 +72,12 @@ func ClassifyExcerpt(se SourceExcerpt, itemText string, sourceLines []string) Ex
 	}) {
 		return ExcerptSelfQuoting
 	}
-	if se.LineStart < 1 || se.LineEnd < se.LineStart ||
-		se.LineStart > len(sourceLines) || se.LineEnd > len(sourceLines) {
-		return ExcerptOutOfRange
+	body := strings.Join(sourceLines, "\n")
+	if len(Locate(quote, body)) != 1 {
+		return ExcerptNotFound
 	}
-	passage := strings.Join(sourceLines[se.LineStart-1:se.LineEnd], "\n")
-	if strings.Contains(passage, quote) {
+	if strings.Contains(body, quote) {
 		return ExcerptGrounded
 	}
-	if strings.Contains(normalizeWS(passage), normalizeWS(quote)) {
-		return ExcerptGroundedWhitespace
-	}
-	return ExcerptNotFound
+	return ExcerptGroundedWhitespace
 }

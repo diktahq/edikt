@@ -24,15 +24,12 @@ func TestHookPathCheck_unsubstitutedPlaceholder(t *testing.T) {
 }
 
 func TestHookPathCheck_globalHomeForm_resolves(t *testing.T) {
-	home, err := os.UserHomeDir()
-	if err != nil {
-		t.Skip("no home dir in this environment")
-	}
+	home := t.TempDir()
+	t.Setenv("HOME", home)
 	hookPath := filepath.Join(home, ".edikt-doctor-test-hook.sh")
 	if err := os.WriteFile(hookPath, []byte("#!/bin/sh\n"), 0o755); err != nil {
 		t.Fatal(err)
 	}
-	defer os.Remove(hookPath)
 
 	var out bytes.Buffer
 	errN, warnN := runHookPathCheck("settings.json", settingsJSON("$HOME/.edikt-doctor-test-hook.sh"), "", &out)

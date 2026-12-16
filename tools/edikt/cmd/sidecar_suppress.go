@@ -1,9 +1,12 @@
 package cmd
 
 import (
+	"crypto/sha256"
+	"errors"
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,24 +50,24 @@ var (
 const SuppressionRecordDir = "docs/internal/suppressions"
 
 type suppressionRecord struct {
-	SuppressedAt  string `yaml:"suppressed_at"`
-	SidecarPath   string `yaml:"sidecar_path"`
-	ArtifactPath  string `yaml:"artifact_path,omitempty"`
-	DirectiveText string `yaml:"directive_text"`
-	Reason        string `yaml:"reason"`
+	SuppressedAt    string `yaml:"suppressed_at"`
+	SidecarPath     string `yaml:"sidecar_path"`
+	ArtifactPath    string `yaml:"artifact_path,omitempty"`
+	DirectiveText   string `yaml:"directive_text,omitempty"`
+	ProhibitionText string `yaml:"prohibition_text,omitempty"`
+	Reason          string `yaml:"reason"`
 }
 
 var suppressDirectiveCmd = &cobra.Command{
 	Use:   "suppress-directive",
-	Short: "Withdraw one extracted directive from the compiled corpus, with the reason",
-	Long: `Records <text> in the suppressed_directives[] list of <sidecar-path> so
-gov compile subtracts it from the effective rule set, without editing the
-parent .md (accepted artifacts are immutable) and without deleting the
-directive (the extractor would emit it again on the next extraction).
+	Short: "Withdraw one extracted directive or prohibition from the compiled corpus, with the reason",
+	Long: `Records <text> in suppressed_directives[] or suppressed_prohibitions[] of
+<sidecar-path> so gov compile subtracts it from the effective rule set, without
+editing the parent .md (accepted artifacts are immutable) and without deleting the
+entry (the extractor would emit it again on the next extraction).
 
-The match is EXACT against directives[].text. A suppression that matches
-nothing is already a compile warning, so writing one is writing a defect:
-this refuses instead.
+The match is EXACT across directives[].text and prohibitions[].text. Exactly
+one entry must match; zero or multiple matches are refused without writing.
 
 --reason is required and is recorded under ` + SuppressionRecordDir + `,
 because a suppression a later reader cannot explain is indistinguishable from
@@ -72,9 +75,9 @@ a mistake.
 
 Exit codes:
   0 — success
-  1 — validation error
+  1 — validation or write error
   2 — sidecar file missing
-  3 — duplicate suppression, or no directive matches the text`,
+  3 — duplicate suppression, or zero/multiple entries match the text`,
 	Args: cobra.NoArgs,
 	RunE: runSuppressDirective,
 }
@@ -99,39 +102,55 @@ func runSuppressDirective(cmd *cobra.Command, args []string) error {
 		return &exitCodeError{code: 1, msg: fmt.Sprintf("error: loading sidecar: %v", err)}
 	}
 
-	// EXACT match against the directive text, because that is what the
-	// subtraction at render time compares. A near match here would suppress
-	// nothing and report success.
-	matched := false
+	// Match the exact text used by compile, and require one unambiguous entry.
+	directiveMatches, prohibitionMatches := 0, 0
 	for _, d := range sc.Directives {
 		if d.Text == suppressText {
-			matched = true
-			break
+			directiveMatches++
 		}
 	}
-	if !matched {
+	for _, p := range sc.Prohibitions {
+		if p.Text == suppressText {
+			prohibitionMatches++
+		}
+	}
+	if directiveMatches+prohibitionMatches == 0 {
 		var sample []string
 		for i, d := range sc.Directives {
 			if i == 3 {
 				break
 			}
-			sample = append(sample, "    "+d.Text)
+			sample = append(sample, "    directive: "+d.Text)
+		}
+		for i, p := range sc.Prohibitions {
+			if i == 3 {
+				break
+			}
+			sample = append(sample, "    prohibition: "+p.Text)
 		}
 		return &exitCodeError{code: 3, msg: fmt.Sprintf(
-			"no directive in %s matches --text exactly.\n"+
+			"no directive or prohibition in %s matches --text exactly (0 matches across directives[] and prohibitions[]); nothing was suppressed.\n"+
 				"  The subtraction at render time is an exact string comparison, so a suppression\n"+
 				"  that matches nothing suppresses nothing and shows up as a compile warning.\n"+
-				"  The sidecar's directives begin:\n%s",
+				"  The sidecar's directives and prohibitions begin:\n%s",
 			filepath.Base(sidecarPath), strings.Join(sample, "\n"))}
 	}
-
-	for i, existing := range sc.SuppressedDirectives {
-		if existing == suppressText {
-			return &exitCodeError{code: 3, msg: fmt.Sprintf("already suppressed at index %d.", i)}
-		}
+	if directiveMatches+prohibitionMatches != 1 {
+		return &exitCodeError{code: 3, msg: fmt.Sprintf(
+			"ambiguous --text in %s: %d matches in directives[] and %d in prohibitions[]; exactly one match is required; nothing was suppressed",
+			filepath.Base(sidecarPath), directiveMatches, prohibitionMatches)}
 	}
 
-	sc.SuppressedDirectives = append(sc.SuppressedDirectives, suppressText)
+	kind := "directive"
+	suppressed := &sc.SuppressedDirectives
+	if prohibitionMatches == 1 {
+		kind = "prohibition"
+		suppressed = &sc.SuppressedProhibitions
+	}
+	if i := slices.Index(*suppressed, suppressText); i >= 0 {
+		return &exitCodeError{code: 3, msg: fmt.Sprintf("%s already suppressed at index %d.", kind, i)}
+	}
+	*suppressed = append(*suppressed, suppressText)
 	if err := sc.Validate(); err != nil {
 		return &exitCodeError{code: 1, msg: fmt.Sprintf("error: validate after suppression: %v", err)}
 	}
@@ -139,22 +158,32 @@ func runSuppressDirective(cmd *cobra.Command, args []string) error {
 	if err != nil {
 		return &exitCodeError{code: 1, msg: fmt.Sprintf("error: marshal: %v", err)}
 	}
+	r := suppressionRecord{
+		SuppressedAt: time.Now().UTC().Format(time.RFC3339),
+		SidecarPath:  sidecarPath,
+		ArtifactPath: sc.Path,
+		Reason:       suppressReason,
+	}
+	if prohibitionMatches == 1 {
+		r.ProhibitionText = suppressText
+	} else {
+		r.DirectiveText = suppressText
+	}
+	// Reserve and write the reason first: a collision or write failure must
+	// refuse the suppression without changing the sidecar.
+	recordPath, err := recordSuppression(sidecarPath, r)
+	if err != nil {
+		return &exitCodeError{code: 1, msg: fmt.Sprintf("error: record suppression reason: %v", err)}
+	}
 	if err := migrate.AtomicWriteNoFollow(sidecarPath, out, 0o644); err != nil {
-		return &exitCodeError{code: 1, msg: fmt.Sprintf("error: write: %v", err)}
+		return &exitCodeError{code: 1, msg: fmt.Sprintf("error: write sidecar: %v", errors.Join(err, os.Remove(recordPath)))}
 	}
 
-	recordSuppression(sidecarPath, suppressionRecord{
-		SuppressedAt:  time.Now().UTC().Format(time.RFC3339),
-		SidecarPath:   sidecarPath,
-		ArtifactPath:  sc.Path,
-		DirectiveText: suppressText,
-		Reason:        suppressReason,
-	})
-
-	fmt.Fprintf(os.Stdout, "ok: suppressed one directive in %s\n", sidecarPath)
+	fmt.Fprintf(os.Stdout, "    reason recorded: %s\n", recordPath)
+	fmt.Fprintf(os.Stdout, "ok: suppressed one %s in %s\n", kind, sidecarPath)
 	fmt.Fprintf(os.Stdout, "    %q\n", suppressText)
 	fmt.Fprintf(os.Stdout, "    reason: %s\n", suppressReason)
-	fmt.Fprintln(os.Stdout, "    the directive itself is untouched — the parent is immutable and the extractor will emit it again; the subtraction happens at render time")
+	fmt.Fprintln(os.Stdout, "    the extracted entry itself is untouched — the parent is immutable and the extractor will emit it again; the subtraction happens at render time")
 	return nil
 }
 
@@ -178,39 +207,42 @@ func suppressionProjectRoot(sidecarPath string) string {
 	return filepath.Dir(sidecarPath)
 }
 
-// recordSuppression writes the human decision beside the approval diffs.
-// Best-effort, and LOUD when it fails: the suppression is already on disk, and
-// a suppression whose reason went unrecorded is the thing this verb exists to
-// prevent.
-func recordSuppression(sidecarPath string, r suppressionRecord) {
+// recordSuppression exclusively creates the human decision record. Even a
+// hash collision must refuse rather than overwrite an existing explanation.
+func recordSuppression(sidecarPath string, r suppressionRecord) (string, error) {
 	root := suppressionProjectRoot(sidecarPath)
 	dir := filepath.Join(root, SuppressionRecordDir)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
-		fmt.Fprintf(os.Stderr, "warn: suppression reason NOT recorded (mkdir %s): %v — the suppression is written; record the reason by hand\n", dir, err)
-		return
+		return "", fmt.Errorf("mkdir %s: %w", dir, err)
 	}
-	name := fmt.Sprintf("%s-%s.yaml",
+	text := r.DirectiveText
+	if r.ProhibitionText != "" {
+		text = r.ProhibitionText
+	}
+	hash := sha256.Sum256([]byte(text))
+	name := fmt.Sprintf("%s-%s-%x.yaml",
 		strings.ReplaceAll(r.SuppressedAt, ":", ""),
-		sanitizeDiffID(strings.TrimSuffix(filepath.Base(sidecarPath), ".edikt.yaml")))
+		sanitizeDiffID(strings.TrimSuffix(filepath.Base(sidecarPath), ".edikt.yaml")), hash[:6])
 	out, err := yaml.Marshal(&r)
 	if err != nil {
-		fmt.Fprintf(os.Stderr, "warn: suppression reason NOT recorded (marshal): %v\n", err)
-		return
+		return "", fmt.Errorf("marshal reason: %w", err)
 	}
 	path := filepath.Join(dir, name)
-	if err := os.WriteFile(path, out, 0o644); err != nil { //nolint:gosec // decision record, world-readable by design
-		fmt.Fprintf(os.Stderr, "warn: suppression reason NOT recorded (write %s): %v\n", path, err)
-		return
+	f, err := os.OpenFile(path, os.O_WRONLY|os.O_CREATE|os.O_EXCL, 0o644) //nolint:gosec // decision record, world-readable by design
+	if err != nil {
+		return "", fmt.Errorf("create reason record %s (existing records are never overwritten): %w", path, err)
 	}
-	// The ABSOLUTE path: a relative one is ambiguous the moment the caller's
-	// working directory is not the project root, and this line exists so a
-	// reader can open the record.
-	fmt.Fprintf(os.Stdout, "    reason recorded: %s\n", path)
+	_, writeErr := f.Write(out)
+	closeErr := f.Close()
+	if err := errors.Join(writeErr, closeErr); err != nil {
+		return "", errors.Join(fmt.Errorf("write reason record %s: %w", path, err), os.Remove(path))
+	}
+	return path, nil
 }
 
 func init() {
 	suppressDirectiveCmd.Flags().StringVar(&suppressPath, "path", "", "path to the sidecar (or its parent .md)")
-	suppressDirectiveCmd.Flags().StringVar(&suppressText, "text", "", "the directive text to withdraw, matched EXACTLY")
+	suppressDirectiveCmd.Flags().StringVar(&suppressText, "text", "", "the directive or prohibition text to withdraw, matched EXACTLY")
 	suppressDirectiveCmd.Flags().StringVar(&suppressReason, "reason", "", "which record withdrew it, and why (required)")
 	_ = suppressDirectiveCmd.MarkFlagRequired("path")
 	_ = suppressDirectiveCmd.MarkFlagRequired("text")

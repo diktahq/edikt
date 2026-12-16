@@ -2,7 +2,7 @@
 
 Generate or regenerate the co-located `<guideline>.edikt.yaml` sidecar for a guideline.
 
-Reads the `## Rules` section of each guideline and produces MUST/NEVER directives with reminders and verification checklist items. Uses the v0.6.0 sidecar schema — directives live in the sibling sidecar, never in the prose body. Staleness is recomputed on read against the prose body; no committed hash.
+Reads the `## Rules` section of each guideline and produces MUST/NEVER directives with reminders and verification items in the sidecar. Topic files and skill packages carry reminders only where they add to a rule; verification items stay in sidecars. Uses the v0.6.0 sidecar schema — directives live in the sibling sidecar, never in the prose body. Staleness is recomputed on read against the prose body; no committed hash.
 
 ## Usage
 

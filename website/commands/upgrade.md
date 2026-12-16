@@ -23,10 +23,10 @@ Before upgrading the project, edikt checks if a newer version is available on Gi
 - **No network** — warns and continues with the installed version.
 
 ```text
-📦 edikt v0.9.0 is available (you have v0.8.0).
+📦 edikt v1.0.0 is available (you have v0.9.1).
 
   Update now:
-    curl -fsSL https://github.com/diktahq/edikt/releases/download/v0.9.1/install.sh | bash
+    curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash -s -- --ref v1.0.0
 
   Then re-run /edikt:upgrade to apply changes to this project.
   To skip this check: /edikt:upgrade --offline
@@ -52,10 +52,12 @@ When you install a new version of edikt (`curl ... | bash`), your global templat
 - Updates edikt-managed agents to latest template versions
 - Never touches agents marked with `<!-- edikt:custom -->` in the file
 - Never touches agents listed under `agents.custom` in `.edikt/config.yaml`
+- Records an optional agent you decline under `agents.declined` and does not offer it again. An `agents.custom` entry with no agent file, written by 0.9.1 for a declined agent, is moved to `agents.declined` and reported
 - Never touches user-created agents (no matching edikt template)
 
 **Rule packs** (`.claude/rules/`)
 - Updates outdated rule packs (same logic as `/edikt:gov:rules-update`)
+- Installs a rule pack named under `rules:` in `.edikt/config.yaml` that is missing from `.claude/rules/`, and lists it in the summary first. Remove its entry from `rules:` to keep it out. An empty `rules:` installs nothing
 - Never touches manually edited files (no `<!-- edikt:generated -->` marker)
 - Never touches custom rules not in the edikt registry
 
@@ -203,7 +205,7 @@ Per the principle that slash commands are the primary user surface, invoke `/edi
 
 ### Notes
 
-- This does only the last step of an upgrade — bumping the pin. The full upgrade flow (fetch new version → migrate sidecars if needed → update hooks/agents/CLAUDE.md → bump pin) is what the rest of this page describes.
+- This does only the last step of an upgrade — bumping the pin. The full upgrade flow (check for a newer release → migration check: hand off to `/edikt:migrate` when anything needs lifting, otherwise preview and apply `edikt migrate to-v3` → update hooks/agents/CLAUDE.md → bump pin) is what the rest of this page describes.
 - If `bin/edikt` is missing, bootstrap it by running `/edikt:upgrade` in Claude Code first.
 
 Related: [`/edikt:config`](/commands/config) views and changes `.edikt/config.yaml`; [`/edikt:doctor`](/commands/doctor) surfaces the version-pin drift warning.
@@ -220,33 +222,26 @@ This is a launcher-level operation, not a command. See [Payload version manageme
 
 ## v0.6.0 sidecar migration
 
-If your project still has legacy in-body `[edikt:directives:start]` sentinel blocks, the upgrade detects them and prompts before applying:
+An artifact needs migrating when its `.md` still carries a legacy in-body `[edikt:directives:start]` block, or when the sidecar beside it is still `schema_version: 1`. That is a fact about the file, not about a version pair, so the check runs on every `/edikt:upgrade`.
+
+The upgrade does not migrate. It runs `edikt migrate lift --dry-run` as a scanner and prints the plan verbatim. When the plan lists anything to lift or to convert, it prints a hand-off screen and continues with the rest of the upgrade:
 
 ```text
-EDIKT UPGRADE — v0.6.0 sidecar migration (Phase A: structural strip)
-─────────────────────────────────────────────────────
-Detected 14 artifacts with legacy [edikt:directives:start] blocks.
+⬆  Migration — {n} artifact(s) carry a legacy in-body block or a v1 sidecar
 
-All shapes (v0.5.x-full / v0.5.x-partial / v0.4.3-legacy / unknown)
-take the same code path: strip the in-body block, write a skeleton
-sidecar with topic: needs-extraction, preserve the legacy contents
-verbatim in a transient migration_preserved: field.
+   This upgrade does not migrate them. Nothing was changed.
+   Next: /edikt:migrate   (the plan above; lift → verify → recompile, with the dry-run gate)
 
-Phase B (canonical extraction) runs next via /edikt:gov:compile.
-
-Apply now? [y/N]
+   Until then, /edikt:gov:compile refuses per artifact on the blocks it finds, and doctor reports them.
 ```
 
-The detection scan respects the skip-list (files that document the sentinel format, SPEC-* files) and excludes sentinel blocks inside fenced code regions. The migration tool runs `--dry-run` first, prints the plan, and on `y` runs `--apply`. After Phase A completes (post-migration sentinel verification passes), `/edikt:upgrade` runs `/edikt:gov:compile` to dispatch the `sidecar-extractor` agent per artifact (Phase B) and runs the post-extractor lossless gate. On `N`, the upgrade prints:
+If the scanner itself exits non-zero, the upgrade reports that schema currency was not checked and never prints "nothing to migrate"; the remedy is the binary, not the project.
 
-```text
-Migration deferred. Run /edikt:gov:compile to apply when ready.
-Compile will refuse until migration is applied.
-```
+When the plan lists nothing to lift, the upgrade previews `edikt migrate to-v3 --dry-run` and then applies `edikt migrate to-v3` (stable rule identities: ids, counters and manual-directive objects; existing text and approvals survive). An already-v3 corpus is a no-op. Exit 0 or 1 from either run means it ran; any other exit stops the upgrade. The upgrade then walks the reported cases and runs the advisory `edikt gov check-rules` report once. See [`edikt migrate to-v3`](/commands/migrate#edikt-migrate-to-v3) for the cases and exit codes.
 
-There is no double-parser window. `/edikt:gov:compile` exits 1 with an actionable error when in-body sentinels are still present in non-skip-list, non-fenced files.
+There is no double-parser window. `/edikt:gov:compile` refuses with an actionable error while in-body blocks are still present.
 
-The full two-phase model is in [`/edikt:migrate sidecars`](/commands/migrate). The walkthrough is in [Sidecar Migration](/guides/sidecar-migration).
+The full two-phase model is in [`/edikt:migrate`](/commands/migrate). The walkthrough is in [Sidecar Migration](/guides/sidecar-migration).
 
 ## Natural language triggers
 

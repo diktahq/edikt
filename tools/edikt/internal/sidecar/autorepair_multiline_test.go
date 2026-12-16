@@ -110,7 +110,7 @@ func TestAutoRepair_AllAnchorsInOnePass(t *testing.T) {
 // called it fresh — two answers to one question, measured on ADR-060/061 in
 // a consumer corpus. One procedure now judges every anchor (verifyOne), so
 // this IS stale, for compile as for doctor.
-func TestExcerptStale_WhitespaceReconstructionIsStale(t *testing.T) {
+func TestExcerptStale_WhitespaceReconstructionIsCurrent(t *testing.T) {
 	lines := src(
 		"## Decision",
 		"The  rule   MUST hold.", // double spaces in source
@@ -122,8 +122,8 @@ func TestExcerptStale_WhitespaceReconstructionIsStale(t *testing.T) {
 			SourceExcerpt: SourceExcerpt{LineStart: 2, LineEnd: 2, Quote: "The rule MUST hold."},
 		}},
 	}
-	if !IsStale(sc, lines) {
-		t.Error("a whitespace-reconstructed quote is stale from the moment it is written (ADR-056, D46 b)")
+	if IsStale(sc, lines) {
+		t.Error("a unique whitespace-normalized quote remains current")
 	}
 	// The byte-exact quote at the same lines is fresh — the change is the
 	// fallback, not the comparison.

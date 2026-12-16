@@ -182,7 +182,7 @@ The advisory/implementation boundary is enforced at the tool layer, not by instr
 
 ### Effort level
 
-`effort` controls how hard the model works per turn. It's independent of the model — a `high` effort agent still runs on whatever model the plan phase assigned.
+`effort` controls how hard the model works per turn. It's independent of the model — a `high` effort agent can inherit the session model.
 
 | Effort | Agents |
 |--------|--------|
@@ -200,36 +200,11 @@ When the same agents are invoked as subagents by edikt commands, the parent comm
 
 When a specialist stops — review finished, or turn limit reached — it can be resumed with `SendMessage`. Claude Code auto-resumes stopped background agents rather than erroring, so edikt commands that spawn specialists can re-engage them later without tracking state. Useful when a review produces follow-up questions.
 
-## Model selection — per phase, not per agent
+## Model selection
 
-Agents don't have a fixed model. No `model:` field exists in any agent template. The model is determined by what's being done and how complex it is — assigned at the plan phase level.
+Agents inherit the current session by default. A separate headless process uses its host default. For a [plan](/commands/sdlc/plan#plan-level-and-per-phase-model-assignment), you can explicitly select a model for one phase, the entire plan or the project.
 
-When you create a plan, each phase includes a complexity assessment and suggested model:
-
-```
-Phase 1: Multi-tenant schema design
-  Complexity: High — architecture decision with security implications
-  Suggested model: opus
-  Reviewers: architect, dba, security
-
-Phase 3: CRUD handler implementation
-  Complexity: Medium
-  Suggested model: sonnet
-  Reviewers: backend, api
-```
-
-Complexity-to-model mapping:
-
-| Task | Complexity | Suggested model |
-|------|-----------|----------------|
-| Architecture/design decisions | High | opus |
-| Complex implementation (domain logic, state machines) | High | opus or sonnet |
-| Standard implementation (CRUD, handlers, tests) | Medium | sonnet |
-| Mechanical tasks (formatting, docs, simple tests) | Low | haiku or sonnet |
-| Critical review (security, schema, API contracts) | High | opus |
-| Routine review (formatting, naming, small fixes) | Low | sonnet or haiku |
-
-When agents run outside a plan (ad-hoc review, direct delegation), they use the default model from the main conversation.
+Choose from the models your current provider makes available. If the harness cannot supply a model and no default is available, interactive setup asks for an ID. Unattended runs report missing configuration.
 
 ## Managing agents
 

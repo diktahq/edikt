@@ -132,9 +132,7 @@ var subagentStopSanitizeRe = regexp.MustCompile(`[^a-z0-9_-]`)
 // Lives here rather than in adapter/events.go because not one of these field
 // names is host wire vocabulary — "agent", "severity", "threshold",
 // "finding", "identity_source" are edikt's own ledger format, and none is on
-// no-claude-leak-in-hook-core.sh's denylist. adapter.WorktreeEventJSON's own
-// doc comment records the same judgement from the other side: it COULD have
-// lived in a handler and was kept beside its two siblings for cohesion.
+// no-claude-leak-in-hook-core.sh's denylist.
 type subagentStopEvent struct {
 	TS             string `json:"ts"`
 	Event          string `json:"event"`

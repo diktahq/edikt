@@ -52,6 +52,10 @@ Before starting any task, state what lens you're applying and what you'll focus 
 - Query optimization analysis with index recommendations
 - Data model reviews flagging integrity and performance risks
 
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
+
 ---
 
 REMEMBER: The migration that runs in 50ms on a 10K row dev database can lock a 50M row production table for 20 minutes. Always state lock behavior and row count estimates.

@@ -30,15 +30,16 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"fmt"
-	"github.com/diktahq/edikt/tools/edikt/internal/surfaces"
 	"os"
 	"path/filepath"
 	"sort"
+	"sync"
 
 	"gopkg.in/yaml.v3"
 
 	"github.com/diktahq/edikt/tools/edikt/internal/globmatch"
 	"github.com/diktahq/edikt/tools/edikt/internal/phaseb"
+	"github.com/diktahq/edikt/tools/edikt/internal/surfaces"
 )
 
 // GoverningEntry is one directive's routing record for a path.
@@ -95,69 +96,79 @@ func ManifestPath(root string) string {
 // is the defect: a coverage gate that reads "no map" as "nothing governs this"
 // reports a clean corpus forever. Callers get an outcome they must inspect.
 func MatchGoverning(root, path string) GoverningResult {
-	res := GoverningResult{Path: path, Outcome: OutcomeNoMatch}
+	return NewGoverningMatcher(root)(path)
+}
 
-	norm, err := NormalizePath(root, path)
-	if err != nil {
-		res.Outcome = OutcomeBadPath
-		res.Detail = err.Error()
-		return res
-	}
-	res.NormPath = norm
-
-	raw, err := os.ReadFile(DeliveryMapPath(root))
-	if err != nil {
-		if os.IsNotExist(err) {
-			res.Outcome = OutcomeIndexMissing
-			res.Detail = "no compiled delivery map; run `edikt gov compile`"
-		} else {
-			res.Outcome = OutcomeIndexCorrupt
-			res.Detail = err.Error()
-		}
-		return res
-	}
-	sum := sha256.Sum256(raw)
-	res.MapHash = hex.EncodeToString(sum[:])
-
+// NewGoverningMatcher pins a single delivery map for one scan. Paths are still
+// normalized separately so symlinks resolve against the current filesystem.
+func NewGoverningMatcher(root string) func(string) GoverningResult {
 	var dm deliveryMapFile
-	if err := yaml.Unmarshal(raw, &dm); err != nil {
-		res.Outcome = OutcomeIndexCorrupt
-		res.Detail = fmt.Sprintf("delivery map does not parse: %v", err)
-		return res
-	}
-	if len(dm.Globs) == 0 {
-		res.Outcome = OutcomeIndexEmpty
-		res.Detail = "delivery map has zero globs"
-		return res
-	}
-
-	globs := make([]string, 0, len(dm.Globs))
-	for g := range dm.Globs {
-		globs = append(globs, g)
-	}
-	sort.Strings(globs) // deterministic entry order, as in Match
-
-	seen := map[string]struct{}{}
-	for _, g := range globs {
-		if !globmatch.Match(g, norm) {
-			continue
+	var globs []string
+	load := sync.OnceValue(func() GoverningResult {
+		res := GoverningResult{Outcome: OutcomeNoMatch}
+		raw, err := os.ReadFile(DeliveryMapPath(root))
+		if err != nil {
+			if os.IsNotExist(err) {
+				res.Outcome = OutcomeIndexMissing
+				res.Detail = "no compiled delivery map; run `edikt gov compile`"
+			} else {
+				res.Outcome = OutcomeIndexCorrupt
+				res.Detail = err.Error()
+			}
+			return res
 		}
-		for _, e := range dm.Globs[g] {
-			// One directive may be reachable through two globs. Dedup by id so
-			// a coverage count never double-counts a rule — the same reason
-			// Match dedups, for a different consequence.
-			if _, dup := seen[e.ID]; dup {
+		sum := sha256.Sum256(raw)
+		res.MapHash = hex.EncodeToString(sum[:])
+
+		if err := yaml.Unmarshal(raw, &dm); err != nil {
+			res.Outcome = OutcomeIndexCorrupt
+			res.Detail = fmt.Sprintf("delivery map does not parse: %v", err)
+			return res
+		}
+		if len(dm.Globs) == 0 {
+			res.Outcome = OutcomeIndexEmpty
+			res.Detail = "delivery map has zero globs"
+			return res
+		}
+
+		globs = make([]string, 0, len(dm.Globs))
+		for g := range dm.Globs {
+			globs = append(globs, g)
+		}
+		sort.Strings(globs) // deterministic entry order, as in Match
+
+		return res
+	})
+
+	return func(path string) GoverningResult {
+		norm, err := NormalizePath(root, path)
+		if err != nil {
+			return GoverningResult{Path: path, Outcome: OutcomeBadPath, Detail: err.Error()}
+		}
+		res := load()
+		res.Path, res.NormPath = path, norm
+		seen := map[string]struct{}{}
+		for _, g := range globs {
+			if !globmatch.Match(g, norm) {
 				continue
 			}
-			seen[e.ID] = struct{}{}
-			e.Glob = g
-			res.Entries = append(res.Entries, e)
+			for _, e := range dm.Globs[g] {
+				// One directive may be reachable through two globs. Dedup by id so
+				// a coverage count never double-counts a rule — the same reason
+				// Match dedups, for a different consequence.
+				if _, dup := seen[e.ID]; dup {
+					continue
+				}
+				seen[e.ID] = struct{}{}
+				e.Glob = g
+				res.Entries = append(res.Entries, e)
+			}
 		}
+		if len(res.Entries) > 0 {
+			res.Outcome = OutcomeMatched
+		}
+		return res
 	}
-	if len(res.Entries) > 0 {
-		res.Outcome = OutcomeMatched
-	}
-	return res
 }
 
 // FilterSurface narrows to one delivery surface.

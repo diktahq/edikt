@@ -28,7 +28,7 @@ evaluator:
   preflight: true          # gate the phase start on criteria quality
   phase_end: true          # gate phase completion on per-criterion verdicts
   mode: headless           # "headless" (CLI, no Task tool) | "subagent" (Task fork)
-  model: claude-opus-4-7   # which model to use
+  # Omit model to use the headless host default.
 ```
 
 `mode: headless` is the default for CI-friendly determinism. `subagent` enables interactive subagent dispatch — useful when you want the evaluator to surface context from sibling files.
@@ -77,7 +77,7 @@ Activation predicate (all three must hold):
 
 The detector is **advisory** — `systemMessage` only, never `decision: block`. The user is the final judge. Setting `features.quality-gates: false` opts out entirely.
 
-See [Gates → Completion-claim detector](/governance/gates#completion-claim-detector) for the full predicate.
+See [Gates → Completion-claim detector](/governance/gates#completion-claim-detector-v0-6-0) for the full predicate.
 
 ## How the gates compose
 

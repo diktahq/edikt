@@ -22,7 +22,7 @@ In v0.6.0, every invariant has a co-located `<INV>.edikt.yaml` sidecar that hold
 ## What it does
 
 1. Resolves the invariant path(s) from the ID, path, or (if omitted) every active invariant
-2. Dispatches the `sidecar-extractor` agent (`context: fork`, `model: sonnet`, `maxTurns: 8`, `tools: [Read, Write]`) with a locked prompt — at most 2 concurrently when processing all invariants
+2. Dispatches the `sidecar-extractor` agent (`maxTurns: 20`, model inherited unless you configure `extractor.model`) with a locked prompt — at most 2 concurrently when processing all invariants
 3. The agent reads the Statement, Implementation, and Enforcement sections of the prose `.md`
 4. Extracts MUST/NEVER directives, derives `topic` and `signals`, captures `source_excerpts` per directive
 5. Writes `<INV>.edikt.yaml` (canonical YAML serialization)

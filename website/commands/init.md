@@ -2,6 +2,8 @@
 
 Detects your project, infers architecture and rules, and installs everything in three steps.
 
+New projects leave model selection to the active harness. Setup preserves explicit overrides. Enabling [Codex support](/what-is-edikt#codex-support) adds instructions and skills. Interactive hooks require a separate opt-in.
+
 ## Usage
 
 ```bash

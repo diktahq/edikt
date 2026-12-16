@@ -79,9 +79,10 @@
               "anchor",
               "schema",
               "parse",
-              "overclaim"
+              "overclaim",
+              "approval"
             ],
-            "description": "WHICH KIND of defect, so a retry can be steered rather than merely repeated. \"length\" and \"anchor\" have known mechanical remedies; \"schema\" and \"parse\" do not and must not be retried as if they did (a parse error that names its line is the exception: its correction_prompt names the line). \"overclaim\" — verify_kind behavioral asserted without both fixture files; its correction_prompt restates the kind-by-shape rule. defect_count is only comparable between attempts sharing an axis."
+            "description": "WHICH KIND of defect, so a retry can be steered rather than merely repeated. \"length\" and \"anchor\" have known mechanical remedies; \"schema\" and \"parse\" do not and must not be retried as if they did (a parse error that names its line is the exception: its correction_prompt names the line). \"overclaim\" — verify_kind behavioral asserted without both fixture files; its correction_prompt restates the kind-by-shape rule. \"approval\" — a draft rule carried human_approved_at; only the owner approves. defect_count is only comparable between attempts sharing an axis."
           },
           "defect_count": {
             "type": "integer",

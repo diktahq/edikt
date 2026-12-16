@@ -60,7 +60,7 @@ var (
 	sessionStartAPIRe       = regexp.MustCompile(`(?i)route|handler|controller|api|endpoint`)
 )
 
-func sessionStart(inv *Invocation) Result {
+func sessionStart(inv *Invocation) (result Result) {
 	// Only run in edikt projects — the process's OWN cwd, exactly as bash
 	// checks the RELATIVE path '.edikt/config.yaml' against its own $PWD,
 	// never the host-reported payload.cwd (which can legitimately differ from
@@ -73,6 +73,14 @@ func sessionStart(inv *Invocation) Result {
 	configBytes, err := os.ReadFile(configPath) //nolint:gosec // project-local config, same trust boundary bash's `.edikt/config.yaml` read carries
 	if err != nil {
 		return Result{}
+	}
+
+	if os.Getenv("EDIKT_UNATTENDED") == "1" {
+		// Preserve session rotation and other housekeeping, replacing only
+		// the summary so unattended agents receive no command or suggestion.
+		defer func() {
+			result = emitText("edikt is in unattended mode; suggestions go to the ledger.")
+		}()
 	}
 
 	// ── python3 preflight (F-074/F-075 loud-failure bar) ────────────────────

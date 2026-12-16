@@ -16,8 +16,9 @@ There is no keyword-matched routing table in the current render (`compile_schema
 ## Synopsis
 
 ```bash
-bin/edikt gov grade-compile                                            # default dir + model
-bin/edikt gov grade-compile --dir .claude/rules/governance --model claude-opus-4-7
+/edikt:gov:grade-compile
+
+
 ```
 
 Run it **after `gov compile`**. The grader runs out of the compile loop and never affects compile determinism.
@@ -25,7 +26,7 @@ Run it **after `gov compile`**. The grader runs out of the compile loop and neve
 ## How it works
 
 1. **Pre-flight gate.** Confirms the `edikt` tier-2 binary is available. If neither `edikt` nor `bin/edikt` resolves, the command refuses and directs you to install — it never falls back to a degraded path.
-2. **Dispatch the LLM-as-judge** via the Go binary, which reads the compiled files and scores them.
+2. **Dispatch the grader.** Claude Code launches the grader agent with the rubric and compiled files. The Go binary validates and saves the returned report.
 3. **Write the report** to `.edikt/state/compile-quality/<timestamp>.json` and print the overall score plus the six per-dimension scores.
 4. **Present the results.** Reads the newest report, leads with the overall and per-dimension scores, then lists findings — each names its dimension, a severity (`info` / `warning` / `critical`), a message, and an optional suggested fix. Any dimension below 6/10 is called out as the highest-leverage area to improve, pointing at the specific files and sections named in the findings.
 

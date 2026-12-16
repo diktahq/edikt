@@ -4,7 +4,16 @@ description: "Read-only pre-acceptance auditor for a draft ADR, invariant, or gu
 tools: [Read, Glob, Grep]
 context: fork
 effort: high
-maxTurns: 12
+# maxTurns derivation: the prompt says to read the draft and the whole corpus, then emit one JSON object.
+# Parallel Read calls in one turn, up to about 12 files per turn:
+#   1 turn to read the draft
+# + 3 Glob turns (decisions, invariants, guidelines)
+# + 2 turns to read the invariants (about 21 files)
+# + 8 turns to read the ADRs (about 88 .md files; the .edikt.yaml sidecars are not read)
+# + 2 turns to read the guidelines
+# + 1 turn to emit the JSON = 17.
+# Plus 15 turns of headroom for long files read in chunks = 32.
+maxTurns: 32
 initialPrompt: "Read the draft artifact at the provided path. Read the corpus of accepted ADRs, invariants, and guidelines under the provided directories. Grade every applicable decision prong, run restatement detection against the corpus, grade the five prose checks, and emit exactly one audit-report JSON object."
 ---
 
@@ -135,5 +144,9 @@ All five `prose_checks` entries are always present, one per check, even when eve
 - Never emit text outside the single JSON object.
 
 The audit-report JSON is your only output. Anything else is a contract violation and will be rejected by the schema validator downstream.
+
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
 
 REMEMBER: the failure this agent exists to catch is a false PASS — reading a section's presence as its content, missing a restatement because nothing looked, letting hedge language slide because the sentence reads fine on its own. A false FAIL costs a human five minutes rereading a paragraph. A false PASS puts an unenforceable, duplicated, or fabricated rule into governance that everyone downstream will trust. When in doubt, `needs_review`.

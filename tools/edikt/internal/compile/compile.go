@@ -29,6 +29,5 @@ type Topic struct {
 	Rules   []Rule
 	Paths   []string // union of contributing source paths, sorted, deduped
 	Scope   []string // union of contributing source scopes, sorted, deduped
-	Signals []string // union of contributing source signals (routing keywords), insertion-order, deduped
 	Sources []string // artifact IDs, sorted, deduped
 }

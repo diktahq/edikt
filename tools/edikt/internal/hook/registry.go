@@ -32,6 +32,7 @@ import (
 	"path/filepath"
 	"regexp"
 	"sort"
+	"strings"
 	"sync"
 
 	"gopkg.in/yaml.v3"
@@ -109,6 +110,31 @@ func (r *Registry) Register(name string, h Handler) {
 		panic(fmt.Sprintf("hook.Register: %q registered twice", name))
 	}
 	r.handlers[name] = h
+}
+
+// RegistrationKey scopes a handler name to its host, preserving legacy names.
+func RegistrationKey(host, name string) string {
+	if host == "" || host == adapter.DefaultHost {
+		return name
+	}
+	return host + "/" + name
+}
+
+// RegisterForHost adds a host-scoped handler without changing legacy registration.
+func (r *Registry) RegisterForHost(host, name string, h Handler) {
+	if !adapter.ValidHost(host) || !NamePattern.MatchString(name) || h == nil {
+		panic("invalid host registration")
+	}
+	key := RegistrationKey(host, name)
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if r.handlers == nil {
+		r.handlers = map[string]Handler{}
+	}
+	if _, exists := r.handlers[key]; exists {
+		panic("duplicate host registration")
+	}
+	r.handlers[key] = h
 }
 
 // RegisterPayloadTolerant registers a handler that must ALSO run when the host
@@ -229,7 +255,9 @@ func (r *Registry) Names() []string {
 	defer r.mu.RUnlock()
 	out := make([]string, 0, len(r.handlers))
 	for n := range r.handlers {
-		out = append(out, n)
+		if !strings.Contains(n, "/") {
+			out = append(out, n)
+		}
 	}
 	sort.Strings(out)
 	return out
@@ -239,7 +267,9 @@ func (r *Registry) Names() []string {
 
 // Row is one hook's declaration in templates/hooks/registry.yaml.
 type Row struct {
-	Name string `yaml:"name"`
+	Name    string `yaml:"name"`
+	Host    string `yaml:"host,omitempty"`
+	Command string `yaml:"command,omitempty"`
 	// Event is a pointer so `event: null` — the schema's way of saying "this
 	// row is a sourced library, not a hook" — is distinguishable from an
 	// absent key. Decoding both to "" would erase the one fact the field
@@ -335,7 +365,7 @@ func (f File) MigratedNames() []string {
 	var out []string
 	for _, r := range f.Hooks {
 		if r.Status == StatusMigrated {
-			out = append(out, r.Name)
+			out = append(out, RegistrationKey(r.Host, r.Name))
 		}
 	}
 	sort.Strings(out)
@@ -413,10 +443,23 @@ func LoadRegistryFile(path string) (File, error) {
 	}
 	seen := map[string]string{}
 	for _, r := range f.Hooks {
-		if prev, dup := seen[r.Name]; dup {
+		if !adapter.ValidHost(r.Host) {
+			return File{}, fmt.Errorf("hook registry %s: invalid host %q", path, r.Host)
+		}
+		if (r.File == "") == (r.Command == "") {
+			return File{}, fmt.Errorf("hook registry %s: %s requires exactly one file or command", path, r.Name)
+		}
+		if !NamePattern.MatchString(r.Name) {
+			return File{}, fmt.Errorf("invalid hook name %q", r.Name)
+		}
+		if r.Command != "" && (r.Host == "" || r.Host == adapter.DefaultHost || r.Command != "edikt hook run "+r.Name+" --host "+r.Host || r.Event == nil || (*r.Event != "SessionStart" && *r.Event != "PreToolUse")) {
+			return File{}, fmt.Errorf("invalid command registration %q", r.Name)
+		}
+		key := RegistrationKey(r.Host, r.Name)
+		if prev, dup := seen[key]; dup {
 			return File{}, fmt.Errorf("hook registry %s: %q declared twice (files %s and %s)", path, r.Name, prev, r.File)
 		}
-		seen[r.Name] = r.File
+		seen[key] = r.File
 	}
 	f.Path = path
 	return f, nil
@@ -456,4 +499,21 @@ func ResolveRegistryPath(projectRoot string) (string, []string, error) {
 		}
 	}
 	return "", candidates, fmt.Errorf("hook registry not found; looked in %v", candidates)
+}
+
+// HostNames lists the qualified keys registered for a particular protocol.
+func HostNames(host string) []string {
+	if host == "" || host == adapter.DefaultHost {
+		return Names()
+	}
+	defaultRegistry.mu.RLock()
+	defer defaultRegistry.mu.RUnlock()
+	var names []string
+	for key := range defaultRegistry.handlers {
+		if strings.HasPrefix(key, host+"/") {
+			names = append(names, key)
+		}
+	}
+	sort.Strings(names)
+	return names
 }

@@ -106,7 +106,7 @@ func (r *Report) BuildSummary() {
 			r.Summary.Failed++
 		case StatusTimeout:
 			r.Summary.Timeout++
-		case StatusUnmeasured, StatusUnmeasuredNoCommand:
+		case StatusUnmeasured, StatusUnmeasuredNoCommand, StatusUnmeasuredNoTests:
 			// NOT folded into Skipped, and the distinction is the point of
 			// SR-004: skipped means no verify was declared, unmeasured means one
 			// exists and its subject could not be read. Collapsing them would

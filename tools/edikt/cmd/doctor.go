@@ -84,6 +84,9 @@ a fresh baseline; --fail-on-drift makes drift exit 1.`,
 		fmt.Println("edikt doctor")
 		fmt.Printf("  EDIKT_ROOT:  %s\n", ediktRoot)
 		fmt.Printf("  CLAUDE_ROOT: %s\n", claudeRoot)
+		if os.Getenv("EDIKT_UNATTENDED") == "1" {
+			fmt.Fprintln(cmd.OutOrStdout(), "  Unattended mode: on (EDIKT_UNATTENDED=1); suggestions go to the hook ledger.")
+		}
 
 		// --quick: only print root paths and exit 0.
 		if doctorQuick {
@@ -367,6 +370,9 @@ a fresh baseline; --fail-on-drift makes drift exit 1.`,
 				warnN += diWarn
 			}
 
+			riErr, _ := runRuleIDCheck(cwd, os.Stdout)
+			errN += riErr
+
 			// Four ways a compile succeeds while delivering less than it
 			// appears to: an empty ambient core or unrouted index, a standing
 			// proposal queue no later compile mentions, an accepted artifact
@@ -459,6 +465,9 @@ a fresh baseline; --fail-on-drift makes drift exit 1.`,
 			// the version write.
 			warnN += runSchemaPinCheck(cwd, os.Stdout)
 
+			warnN += runCodexChecks(cwd, os.Stdout)
+			warnN += runCodexHooksCheck(cwd, ediktRoot, os.Stdout)
+
 			// Pin drift: the project's edikt_version against the active
 			// version. The per-command pin warning is silent on Incomparable
 			// pins and inside hooks (pinwarn.go); this is where that drift is
@@ -490,6 +499,13 @@ a fresh baseline; --fail-on-drift makes drift exit 1.`,
 			// provide.
 			if tsWarn, tsRan := runTopicScopeCheck(cwd, os.Stdout); tsRan {
 				warnN += tsWarn
+			}
+
+			// Route health — a paths: glob that matches no file, and an
+			// active record no surface carries. Both compile cleanly and
+			// deliver nothing; says "not run" when it cannot look.
+			if rhWarn, rhRan := runRouteHealthCheck(cwd, os.Stdout); rhRan {
+				warnN += rhWarn
 			}
 
 			// Routed sources — replaces the

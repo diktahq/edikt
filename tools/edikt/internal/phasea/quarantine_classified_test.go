@@ -97,8 +97,8 @@ func TestVerify_QuarantinedItemCarriesCorrectionPrompt(t *testing.T) {
 	if v.ExitCode != ExitVerifyIncomplete {
 		t.Fatalf("exit %d, want %d (retryable): %s", v.ExitCode, ExitVerifyIncomplete, v.Message)
 	}
-	if it.DefectAxis != DefectAxisAnchor || it.AnchorsBroken != 2 || it.AnchorsValid != 1 {
-		t.Errorf("axis/broken/valid = %s/%d/%d, want anchor/2/1", it.DefectAxis, it.AnchorsBroken, it.AnchorsValid)
+	if it.DefectAxis != DefectAxisAnchor || it.AnchorsBroken != 1 || it.AnchorsValid != 2 {
+		t.Errorf("axis/broken/valid = %s/%d/%d, want anchor/1/2", it.DefectAxis, it.AnchorsBroken, it.AnchorsValid)
 	}
 	qrel := filepath.ToSlash(relPath(f.root, QuarantinePath(f.root, f.planID, f.itemID)))
 	if !strings.Contains(it.Diagnostic, "quarantined by restore at "+qrel) {
@@ -111,10 +111,7 @@ func TestVerify_QuarantinedItemCarriesCorrectionPrompt(t *testing.T) {
 	}
 	for _, want := range []string{
 		"CORRECTION PASS",
-		"lines 5-6",
 		"lines 5-7",
-		// The parent's exact bytes for the re-wrapped span, YAML double-quoted.
-		`"The extractor MUST quote the artifact\nbyte-exactly at the recorded range."`,
 		"never splice",
 	} {
 		if !strings.Contains(p, want) {

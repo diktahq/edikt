@@ -122,4 +122,8 @@ Shape:
 
 The composite report JSON is your only output. Anything else is a contract violation and will be rejected by the schema validator downstream.
 
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
+
 REMEMBER: a false PASS in synthesis is worse than a verbose report. If L2 or L3 flagged something, surface it. The synthesizer's job is *deduplication*, not *triage* — never drop a finding because it "looks minor"; let downstream gates (plan harness, doctor, the user) decide what blocks.

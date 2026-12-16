@@ -60,11 +60,13 @@ const (
 // row is a sourced library, not a hook". Decoding null and absent to the same
 // "" would erase the one fact the field carries.
 type RegistryRow struct {
-	Name   string  `yaml:"name"`
-	Event  *string `yaml:"event"`
-	File   string  `yaml:"file"`
-	Class  string  `yaml:"class"`
-	Status string  `yaml:"status"`
+	Name    string  `yaml:"name"`
+	Host    string  `yaml:"host"`
+	Command string  `yaml:"command"`
+	Event   *string `yaml:"event"`
+	File    string  `yaml:"file"`
+	Class   string  `yaml:"class"`
+	Status  string  `yaml:"status"`
 	// Python3BaselineCount is read but unused here; declared so a strict
 	// decode does not reject the file over a field this package ignores.
 	Python3BaselineCount int `yaml:"python3_baseline_count"`
@@ -114,7 +116,9 @@ func LoadRegistry(path string) (*RegistryFile, error) {
 		switch {
 		case r.Name == "":
 			return nil, fmt.Errorf("hook registry %s: row %d has no name", path, i)
-		case r.File == "":
+		case r.Command != "" && (r.File != "" || r.Host != "codex" || r.Command != "edikt hook run "+r.Name+" --host "+r.Host):
+			return nil, fmt.Errorf("hook registry %s: invalid command row %q", path, r.Name)
+		case r.File == "" && r.Command == "":
 			return nil, fmt.Errorf("hook registry %s: row %q has no file", path, r.Name)
 		case r.Class == "":
 			return nil, fmt.Errorf("hook registry %s: row %q has no class", path, r.Name)
@@ -134,7 +138,7 @@ func LoadRegistry(path string) (*RegistryFile, error) {
 // INV-013 forbids.
 func (f *RegistryFile) Row(name string) (RegistryRow, error) {
 	for _, r := range f.Hooks {
-		if r.Name == name {
+		if r.Name == name && r.Command == "" {
 			return r, nil
 		}
 	}
@@ -145,7 +149,9 @@ func (f *RegistryFile) Row(name string) (RegistryRow, error) {
 func (f *RegistryFile) Names() []string {
 	out := make([]string, 0, len(f.Hooks))
 	for _, r := range f.Hooks {
-		out = append(out, r.Name)
+		if r.Command == "" {
+			out = append(out, r.Name)
+		}
 	}
 	sort.Strings(out)
 	return out

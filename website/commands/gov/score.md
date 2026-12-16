@@ -46,7 +46,7 @@ Manual directives bypass compile quality checks. This command scores them to the
 
 ### Reminders and checklist
 
-Counts items in each topic file's `## Reminders` and `## Verification Checklist` sections — these sections live per topic file, not in the ambient core, which carries neither. Flags when empty (missing) or when exceeding caps (10 reminders, 15 checklist items).
+Counts the `reminders:` and `verification:` arrays in active sidecars under the configured governance directories. Writer surfaces omit verification items and reminders that restate a rule. Flags when empty (missing) or when exceeding caps (10 reminders, 15 checklist items).
 
 ## Example output
 

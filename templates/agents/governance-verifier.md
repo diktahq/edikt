@@ -94,4 +94,8 @@ If the directive list is empty, `verdicts` MUST be `[]` — `meta` is still requ
 
 The verdict JSON is your only output. Anything else is a contract violation and will be rejected by the schema validator downstream.
 
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
+
 REMEMBER: the most dangerous L2 failure is a false PASS — blessing a diff that violates a directive. A false FAIL wastes a reviewer's time. A false PASS lets a governance violation ship. When in doubt, NEEDS_REVIEW.

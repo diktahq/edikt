@@ -165,18 +165,6 @@ hooks:
     class: injector
     status: migrated
     python3_baseline_count: 8
-  - name: worktree-create
-    event: WorktreeCreate
-    file: worktree-create.sh
-    class: injector
-    status: migrated
-    python3_baseline_count: 5
-  - name: worktree-remove
-    event: WorktreeRemove
-    file: worktree-remove.sh
-    class: injector
-    status: migrated
-    python3_baseline_count: 6
   # The one payload-invoked hook registered OUTSIDE settings.json's `hooks:`
   # block -- it sits under the top-level `statusLine` key instead. Carried here
   # with the literal event "statusLine" so the drift check can reconcile it
@@ -199,6 +187,27 @@ hooks:
     class: library
     status: pending
     python3_baseline_count: 0
+
+  - name: review-launch
+    event: null
+    file: review-launch.sh
+    class: library
+    status: pending
+    python3_baseline_count: 0
+
+  - name: session-start
+    host: codex
+    event: SessionStart
+    command: edikt hook run session-start --host codex
+    class: injector
+    status: migrated
+
+  - name: pre-tool-use
+    host: codex
+    event: PreToolUse
+    command: edikt hook run pre-tool-use --host codex
+    class: gate
+    status: migrated
 
 # Hooks that once had a row above and no longer run. A name here is NOT
 # registered: `edikt hook run <name>` for it journals unregistered-hook-name

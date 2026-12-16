@@ -1,8 +1,7 @@
 {
   "permissions": {
-    "defaultMode": "askBeforeAllow",
+    "defaultMode": "default",
     "deny": [
-      "WebFetch(http://**)",
       "Bash(curl http://**)",
       "Bash(wget http://**)",
       "Bash(rm -rf /**)",
@@ -40,7 +39,6 @@
       "Bash(make test)",
       "Bash(uv run :*)",
       "Bash(ruff :*)",
-      "WebFetch(https://**)",
       "WebSearch"
     ]
   },
@@ -208,26 +206,6 @@
           {
             "type": "command",
             "command": "${EDIKT_HOOK_DIR}/task-completed.sh"
-          }
-        ]
-      }
-    ],
-    "WorktreeCreate": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${EDIKT_HOOK_DIR}/worktree-create.sh"
-          }
-        ]
-      }
-    ],
-    "WorktreeRemove": [
-      {
-        "hooks": [
-          {
-            "type": "command",
-            "command": "${EDIKT_HOOK_DIR}/worktree-remove.sh"
           }
         ]
       }

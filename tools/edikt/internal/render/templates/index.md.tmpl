@@ -21,10 +21,13 @@ These hold everywhere, at all times. Violation is never acceptable.
 ## Topics
 
 Everything else is scoped. Each line says when a task needs that topic, and
-where to read it. Topics marked *(skill)* have no rules file — load the named
-skill package instead.
+where to read it.
 
-{{ range .TopicIndex }}- **{{ .Topic }}**{{ if .SkillOnly }} *(skill: `edikt-{{ .Topic }}`)*{{ end }} — {{ if .Description }}{{ .Description }}{{ else }}_(no approved description — pending)_{{ end }}
-{{ end }}
-Scoped rules load automatically when you touch a file they cover. Reminders and
-verification items are delivered at write time, not from this file.
+{{ range .TopicIndex }}- **{{ .Topic }}** — {{ .Description }}
+{{ if .SkillOnly }}  Before you plan or change anything this covers, load the `edikt-{{ .Topic }}` skill (`{{ .SkillFile }}`); this topic has no rules file.
+{{ else }}  Before you plan, create or edit anything under {{ range $i, $p := .Patterns }}{{ if $i }}, {{ end }}`{{ $p }}`{{ end }}{{ $hasPatterns := .Patterns }}{{ range $i, $r := .Roots }}{{ if or $i $hasPatterns }}, {{ end }}`{{ $r }}`{{ end }}{{ if .More }} (+{{ .More }} more){{ end }}, read `{{ .RulesFile }}`.
+{{ end }}{{ end }}
+Scoped rules load when you read a file they cover; each line above says what to read before that.
+
+Topic files and full skill packages carry rules and prohibitions, with reminders only
+where they add to a rule. Verification items stay in sidecars.

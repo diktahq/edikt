@@ -52,6 +52,7 @@ that step and calls these verbs around it.`,
 }
 
 func newPhaseAPruneStaleCmd() *cobra.Command {
+	var dryRun bool
 	cmd := &cobra.Command{
 		Use:   "prune-stale",
 		Short: "Remove unconsumed plans written by an older schema (D57 (4))",
@@ -63,23 +64,29 @@ plan is finished business and is never touched; a plan at the current schema
 may still be mid-fan-out and is never touched either.
 
 Prints one line per plan removed. Exit 0 whether or not anything was removed;
-non-zero only on an I/O error while deleting.`,
+non-zero only on an error. With --dry-run, writes and removes nothing: exit 0
+when nothing would be removed, 10 when at least one plan would be removed.
+Errors keep their usual exit codes. Printed output is for display only.`,
 		Args: cobra.NoArgs,
 		RunE: func(cmd *cobra.Command, args []string) error {
 			root, err := resolvePhaseAProjectRoot()
 			if err != nil {
 				return &exitCodeError{code: 2, msg: err.Error()}
 			}
-			n, err := removeStalePlans(root, cmd.OutOrStdout())
+			n, err := pruneStalePlans(root, cmd.OutOrStdout(), dryRun)
 			if err != nil {
 				return &exitCodeError{code: 1, msg: err.Error()}
 			}
 			if n == 0 {
 				fmt.Fprintln(cmd.OutOrStdout(), "no stale plans found")
 			}
+			if dryRun && n > 0 {
+				return &exitCodeError{code: 10, msg: ""}
+			}
 			return nil
 		},
 	}
+	cmd.Flags().BoolVar(&dryRun, "dry-run", false, "report pending removals by exit code without writing or removing files (0 none, 10 pending)")
 	return cmd
 }
 

@@ -216,7 +216,7 @@ Compare the new sidecar to its prior version using canonical YAML serialization:
 
 ```bash
 canonicalize() {
-  edikt util yaml canonicalize "$1"
+  edikt util yaml canonicalize "${1}"
 }
 ```
 

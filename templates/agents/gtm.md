@@ -52,6 +52,10 @@ Before starting any task, state what lens you're applying and what you'll focus 
 - Conversion tracking implementations with deduplication strategy
 - UTM taxonomy definitions and governance rules
 
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
+
 ---
 
 REMEMBER: Analytics data is only as trustworthy as its implementation. Duplicate events, missing consent gates, and inconsistent naming produce reports that confidently answer the wrong questions. Design the tracking plan first, implement second, and validate before every deploy.

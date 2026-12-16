@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://edikt.dev/schemas/review-verdict/v1.json",
+  "title": "edikt reviewer verdict",
+  "description": "What the clean-context reviewer emits, and nothing else. Limited to the keyword subset strict structured output accepts (type, enum, required, additionalProperties, properties, items, description, plus $schema, $id and title at the root only). Every other rule lives in the Go validator: string patterns and length caps, code-fence rejection, cross-field rules (clean has no findings; findings has at least one; not_reviewed carries a reason) and grounding. The reviewer never types a sentence, a rule id or a force: it cites the sentence number S<n> the binary printed. The binary checks that the number was handed over and belongs to the cited record, that the file is in the diff and that the lines exist in it; a finding that fails is shown but never sent back. A finding may cite only a numbered rule sentence. The binary, not the model, stamps meta, finding ids, rule_id, force (must or should) and records_read, and marks records whose part nonce is missing from parts_read as not delivered. A nonce proves a part reached you, not that it was read, and no output claims otherwise. The binary also binds the verdict to the run id it issued and accepts it once. An absent, empty or non-conforming verdict is not_reviewed, never clean.",
+  "type": "object",
+  "additionalProperties": false,
+  "required": ["run_id", "status", "reason", "parts_read", "records_opened_from_index", "findings", "resolutions", "summary"],
+  "properties": {
+    "run_id": {
+      "type": "string",
+      "description": "The run id printed in README.md, copied exactly. The binary accepts a verdict only for a run id it issued and has not consumed; anything else is not_reviewed."
+    },
+    "status": {
+      "enum": ["clean", "findings", "not_reviewed"],
+      "description": "clean = you read everything you were handed and found nothing. findings = at least one finding. not_reviewed = you could not complete the review; reason says what you did not observe."
+    },
+    "reason": {
+      "type": ["string", "null"],
+      "description": "Plain text. Non-null when status is not_reviewed, null otherwise. Says what was not observed, never that anything passed."
+    },
+    "parts_read": {
+      "type": "array",
+      "description": "The nonce printed on the last line of every part (or at the end of the prompt) that you read in full, copied exactly. Only list a nonce for a part you actually read to its end. A record whose part nonce is missing is treated as not delivered.",
+      "items": { "type": "string" }
+    },
+    "records_opened_from_index": {
+      "type": "array",
+      "description": "Record ids you opened from the one-line index (their numbered copies in the run directory). Empty when you opened none.",
+      "items": { "type": "string" }
+    },
+    "findings": {
+      "type": "array",
+      "description": "Empty when status is clean or not_reviewed.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["record", "sentence", "class", "where", "problem", "fix"],
+        "properties": {
+          "record": { "type": "string", "description": "Record id printed in the sentence's brackets, for example INV-942 or ADR-942." },
+          "sentence": { "type": "string", "description": "The sentence number printed at the start of the line you cite, for example S412. Do not quote the sentence; the binary supplies its text." },
+          "class": { "enum": ["violation", "reintroduces-retired"], "description": "reintroduces-retired = the diff brings back something a record rejected or a superseded record retired. Otherwise violation." },
+          "where": {
+            "type": "object",
+            "additionalProperties": false,
+            "required": ["file", "line_range"],
+            "properties": {
+              "file": { "type": "string", "description": "Repo-relative path of a file in the diff." },
+              "line_range": { "type": "string", "description": "Line or span in that file as reviewed, for example 42 or 42-58." }
+            }
+          },
+          "problem": { "type": "string", "description": "What in the diff breaks the sentence. Plain text, no code fences." },
+          "fix": { "type": "string", "description": "What would satisfy the sentence. Removing the offending code is a fix only when the sentence is about that code existing; otherwise say what to do instead. Plain text, no code fences." }
+        }
+      }
+    },
+    "resolutions": {
+      "type": "array",
+      "description": "Round 2 and later: one entry per previous finding you were given, judged against the current diff and the agent's response. Empty in round 1. fixed = the sentence is now satisfied. persists = still broken. fix-removes-behaviour = the finding went away because the behaviour was deleted, not because the sentence is satisfied; it stays open. A persists or fix-removes-behaviour entry also appears in findings; the binary grounds it against the location stored in the round state, so a deleted file stays open.",
+      "items": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": ["finding_id", "state"],
+        "properties": {
+          "finding_id": { "type": "string", "description": "The id the previous round gave the finding, for example F2." },
+          "state": { "enum": ["fixed", "persists", "fix-removes-behaviour"] }
+        }
+      }
+    },
+    "summary": {
+      "type": "string",
+      "description": "One or two lines for the user. Always present. Plain text, no code fences."
+    }
+  }
+}

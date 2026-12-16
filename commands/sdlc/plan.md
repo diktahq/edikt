@@ -93,10 +93,10 @@ CRITICAL: NEVER write a plan file without running the pre-flight specialist revi
 1. Run `/edikt:context` logic to load project context, decisions, product context, and active rules. Read evaluator configuration from `.edikt/config.yaml`:
    - `evaluator.preflight` (default: `true`) — whether to run pre-flight criteria validation
    - `evaluator.phase-end` (default: `true`) — whether to run phase-end evaluation
-   - `evaluator.mode` (default: `headless`) — `"headless"` for separate `claude -p`, `"subagent"` for Agent tool
+   - In Claude Code only, `evaluator.mode` (default: `headless`) — `"headless"` for separate `claude -p`, `"subagent"` for Agent tool
    - `evaluator.max-attempts` (default: `5`) — max retries before stuck. Store as `MAX_ATTEMPTS` for use in the progress table and stuck detection.
-   - `evaluator.model` (default: `sonnet`) — model for headless evaluator
-   - `defaults.plan_model` (default: `claude-sonnet-4-6`) — plan-level default model for phase execution. Per-phase model overrides this. Inheritance chain: per-phase model > `defaults.plan_model` > `claude-sonnet-4-6`.
+   - `evaluator.model` (optional) — omit the model flag by default for headless evaluation.
+   - `defaults.plan_model` (optional) — honor explicit phase overrides first, then an explicit plan or project setting, otherwise inherit.
    If the `evaluator` section is absent in config, use all defaults.
 
 2. Determine the task from `$ARGUMENTS`. Check in order — use first match:
@@ -168,7 +168,7 @@ CRITICAL: NEVER write a plan file without running the pre-flight specialist revi
      ```
      Categorize each artifact using the Artifact Coverage Table in the Reference section. This inventory is used in step 6b to verify every artifact has plan coverage.
 
-4. Interview: present all 3-6 clarifying questions in a **single batched message** per Opus 4.7 best-practices guidance (every user turn adds reasoning overhead; batched questions respect the user's attention budget). Adapt question set to task type using the Interview Guidance in the Reference section.
+4. Interview: present all 3-6 clarifying questions in a **single batched message** (every user turn adds reasoning overhead; batched questions respect the user's attention budget). Adapt question set to task type using the Interview Guidance in the Reference section.
 
    **Presentation format** — numbered list; each question labeled:
    - `[required]` — blocking; the plan cannot be written without this answer
@@ -334,11 +334,9 @@ Adapt questions to what was provided. Skip questions the input already answers.
 
 ### Model Assignment
 
-| Model | Cost/phase | Best for |
-|---|---|---|
-| Haiku | ~$0.01 | Database migrations, config files, simple CRUD, documentation, scripts |
-| Sonnet | ~$0.08 | Business logic, UI components, API integrations, refactoring, complex tests |
-| Opus | ~$0.80 | Security, algorithms, architecture, complex debugging, novel problems |
+Use only the active harness. In Codex, never offer Claude models, consult Claude-specific evaluator settings, or invoke the Claude CLI. Use a native reviewer if available. If unavailable, report evaluation as blocked. The headless Claude evaluation and its fallback instructions below apply only to Claude Code.
+
+Inherit the current session by default and omit model keys. Preserve explicit choices. For an override, offer models reported by the selected harness and provider. If discovery is unavailable, ask for the model ID. Never guess a model or its price. Omit the model table and phase model lines unless the user selects overrides.
 
 ### Phase Structure
 
@@ -346,7 +344,7 @@ Each phase requires:
 - Number (e.g., 1, 2, 3)
 - Title
 - Objective (one sentence)
-- Model recommendation with reasoning. The model chosen here is written to the plan frontmatter's `phases[].model` field (per ). Inheritance chain: per-phase model in frontmatter > `defaults.plan_model` in config > `claude-sonnet-4-6`.
+- Include a model only for a user-selected override. Omit the model field for inheritance.
 - Detailed prompt (full implementation instructions — be specific and self-contained)
 - Completion promise (shell-safe: uppercase, numbers, spaces, dots ONLY)
 - Acceptance criteria (binary PASS/FAIL assertions for the evaluator)
@@ -457,19 +455,19 @@ When a phase completes (generator outputs the completion promise):
      ```
      ❌ Evaluator template missing — cannot run evaluation.
         Expected: {path}
-        Run: curl -fsSL https://github.com/diktahq/edikt/releases/download/v0.9.1/install.sh | bash
+        Run: curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash
         Or disable evaluation: /edikt:config set evaluator.phase-end false
      ```
      Do NOT silently skip evaluation. This is a hard failure.
 
    **b. PRIMARY MODE invocation:**
+   - Only add `--model` for a validated explicit evaluator override supported by this host. Otherwise use the headless host default. If the host requires a choice, ask the user or report missing configuration when unattended.
    - If `evaluator.mode` is `"headless"`: attempt headless first. Invoke via Bash tool:
      ```bash
      claude -p "{evaluation prompt with criteria + file list}" \
        --system-prompt "$(cat {path to evaluator-headless.md})" \
        --allowedTools "Read,Grep,Glob,Bash" \
        --disallowedTools "Write,Edit" \
-       --model {evaluator.model} \
        --output-format json \
        --safe-mode
      ```
@@ -584,6 +582,15 @@ When a phase completes (generator outputs the completion promise):
           ```
 
         - **L2 status `skipped` / `unavailable` / `partial`** → annotate `done (l2-{status})` and proceed. The composite verdict is informational when L2 couldn't run conclusively; L1 remains authoritative.
+
+     1c. **Governance review.** After step 1b (the composite verdict gate), run
+        `/edikt:review --trigger phase-end`. Mode off makes it a no-op exiting 0.
+        - **0, 23, 24**: continue to the row-flip; retain the reported outcome,
+          and do not describe 24 as clean.
+        - **20**: fix the findings and re-run the review before continuing.
+        - **21**: show the reason verbatim and wait for the user; do not flip.
+        - **22**: stop and show the user the escalation; do not flip.
+        - Any other code: not reviewed; show the reason and wait for the user.
 
      2. Flip the phase row to `done` in the progress table and proceed to context reset guidance.
    - If FAIL: report failures, then:
@@ -871,12 +878,9 @@ Domains detected: {list} ({n} of 6 checked)
 ---
 type: plan
 id: PLAN-{slug}
-model: {defaults.plan_model from config, default: claude-sonnet-4-6}
 phases:
   - id: 1
-    model: {per-phase model override, or omit to inherit plan-level default}
   - id: 2
-    model: {per-phase model override, or omit to inherit plan-level default}
 ---
 
 # Plan: {Title}
@@ -913,7 +917,7 @@ A `blocked` status means evaluation couldn't run — see Status Values table. Th
 ## Model Assignment
 | Phase | Task | Model | Reasoning | Est. Cost |
 |-------|------|-------|-----------|-----------|
-| 1 | {task} | haiku | {why} | $0.01 |
+| 1 | {task} | {explicit override} | {why} | {estimate if known} |
 
 ## Execution Strategy
 | Phase | Depends On | Parallel With |
@@ -931,7 +935,6 @@ A `blocked` status means evaluation couldn't run — see Status Values table. Th
 ## Phase 1: {Title}
 
 **Objective:** {brief description}
-**Model:** `{model}`
 **Max Iterations:** {n}
 **Completion Promise:** `{SHELL SAFE PROMISE}`
 **Evaluate:** {true | false}

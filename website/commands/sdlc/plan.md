@@ -44,7 +44,7 @@ When the input is a natural language description (not a SPEC, ticket, or PLAN re
 ```text
 How would you like to plan this?
 
-1. edikt plan — phased execution plan with model assignment, cost estimate,
+1. edikt plan — phased execution plan with acceptance criteria,
    codebase analysis, and specialist pre-flight review. Saved to docs/product/plans/.
 2. Quick plan — help you think through the approach right here in conversation.
    No file, no ceremony.
@@ -221,28 +221,9 @@ The evaluator reads and updates this file after each evaluation — no markdown 
 
 ## Plan-level and per-phase model assignment
 
-As of v0.6.0, plan files carry a `model:` field at the top level and per-phase overrides:
+Leave `model` out of a new plan to inherit the active session. When you choose an override, Edikt checks the phase setting first, then the plan setting, then `defaults.plan_model` in `.edikt/config.yaml`. Choose a model that the active harness and provider support.
 
-```yaml
----
-type: plan
-id: PLAN-bulk-orders
-model: claude-sonnet-4-6        # plan-level default
-phases:
-  - id: 1
-    model: claude-haiku-4         # cheap CRUD work
-  - id: 2
-    model: claude-opus-4          # security-sensitive logic
-  - id: 3
-    # no model — inherits the plan-level default
----
-```
-
-The inheritance chain is per-phase override → plan-level default → `defaults.plan_model` in `.edikt/config.yaml` → `claude-sonnet-4-6`. Set the project-wide default once and let plans override per phase only when the cost/capability tradeoff actually matters.
-
-```bash
-/edikt:config set defaults.plan_model claude-sonnet-4-6
-```
+In Codex, use a native reviewer when available. If none is available, mark evaluation blocked. The headless settings below apply to Claude Code.
 
 ## Evaluator configuration
 
@@ -254,7 +235,7 @@ evaluator:
   phase-end: true          # phase-end evaluation (default: true)
   mode: headless           # headless | subagent (default: headless)
   max-attempts: 5          # max retries before stuck (default: 5)
-  model: sonnet            # sonnet | opus | haiku (default: sonnet)
+  # Omit model to use the headless host default.
 ```
 
 See [Evaluator](/governance/evaluator) for details on headless vs subagent mode.

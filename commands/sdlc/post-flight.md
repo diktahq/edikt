@@ -172,7 +172,7 @@ fi
 
 # Changed files, binary-filtered.
 CHANGED_FILES=$(git diff --numstat "$RANGE" 2>/dev/null \
-    | awk '$1 != "-" && $2 != "-" { print $3 }' \
+    | awk '$(1) != "-" && $(2) != "-" { print $(3) }' \
     | grep -v '^$' || true)
 
 # Materialize the unified diff to a temp file. The PATH is the contract surface
@@ -379,7 +379,7 @@ The composite JSON conforms to `templates/agents/post-flight-report.schema.json`
 # dispatch happens. Keeps the composite-report directory complete across all
 # exit paths.
 write_skip_report() {
-    local plan="$1" phase="$2" reason="$3" diff_file="$4"
+    local plan="${1}" phase="${2}" reason="${3}" diff_file="${4}"
     local ts
     ts=$(date -u +%Y%m%dT%H%M%SZ)
     local report_dir=".edikt/state/post-flight"

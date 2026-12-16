@@ -105,6 +105,10 @@ After writing or editing any file, run the appropriate formatter before proceedi
 Run the formatter immediately after each Write or Edit tool call. Skip silently if the formatter is not installed.
 <!-- /edikt:stack -->
 
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
+
 ---
 
 REMEMBER: Tests that only run on the happy path give you false confidence. Bugs cluster in error handling, edge cases, and the interactions between components. Write tests that fail when the system misbehaves, not just when it doesn't exist.

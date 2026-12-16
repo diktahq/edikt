@@ -15,7 +15,7 @@ func stageDual(t *testing.T) (claudeRoot, projectRoot string) {
 	t.Helper()
 	claudeRoot, projectRoot = t.TempDir(), t.TempDir()
 	user := `{"hooks": {"Stop": [{"hooks": [
-	  {"type": "command", "command": "/x/hooks/stop-hook.sh"},
+	  {"type": "command", "command": "$HOME/.edikt/hooks/stop-hook.sh"},
 	  {"type": "command", "command": "/x/hooks/phase-end-detector.sh"}]}],
 	  "SubagentStop": [{"hooks": [{"type": "command", "command": "/x/hooks/subagent-stop.sh"}]}]},
 	  "permissions": {"allow": ["Bash(git :*)"]}}`
@@ -89,5 +89,31 @@ func TestDualReg_ConsentRemovesOnlyDuplicates(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(claudeRoot, "settings.json.bak")); err != nil {
 		t.Fatal("a .bak must be written before rewriting user settings")
+	}
+}
+
+func TestDualReg_ConsentKeepsCustomHooksAndFields(t *testing.T) {
+	profile, project := stageDual(t)
+	path := filepath.Join(profile, "settings.json")
+	const body = `{"theme":"dark","hooks":{"Stop":[{"if":"custom condition","hooks":[
+		{"type":"command","command":"$HOME/.edikt/hooks/stop-hook.sh"},
+		{"type":"command","command":"/custom/stop-hook.sh","timeout":12,"async":true},
+		{"type":"prompt","prompt":"keep me"}]}]}}`
+	if err := os.WriteFile(path, []byte(body), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	var out strings.Builder
+	runDualRegistrationCheck(profile, project, strings.NewReader("y\n"), true, &out)
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(raw), ".edikt/hooks/stop-hook.sh") || len(dualHookRegistrations(profile, project)) > 0 {
+		t.Fatalf("duplicate remains after consent: %s (%s)", raw, out.String())
+	}
+	for _, key := range []string{"dark", "custom condition", "/custom/stop-hook.sh", `"timeout": 12`, `"async": true`, "keep me"} {
+		if !strings.Contains(string(raw), key) {
+			t.Errorf("consent lost %q: %s", key, raw)
+		}
 	}
 }

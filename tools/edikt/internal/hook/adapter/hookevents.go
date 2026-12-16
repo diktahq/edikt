@@ -23,8 +23,9 @@ package adapter
 // host will read.
 //
 // Notably ABSENT, and registered by edikt: PostCompact, PreCompact,
-// InstructionsLoaded, SessionEnd, StopFailure, TaskCreated, TaskCompleted,
-// WorktreeRemove. A handler on any of those may reply with a top-level
+// InstructionsLoaded, SessionEnd, StopFailure, TaskCreated, TaskCompleted.
+// (WorktreeCreate is in the union and WorktreeRemove is not; edikt registers
+// neither any more.) A handler on any of those may reply with a top-level
 // systemMessage (operator-facing) and nothing model-facing.
 
 // HookSpecificOutputUnionVersion names the host build the union was read from.

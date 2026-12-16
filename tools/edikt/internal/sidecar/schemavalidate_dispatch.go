@@ -45,18 +45,20 @@ func ValidateRawAgainstDeclaredSchema(raw []byte) error {
 	if probe.SchemaVersion == nil {
 		return fmt.Errorf(
 			"sidecar declares no schema_version — cannot determine which schema applies "+
-				"(expected %d or %d); an undeclared version is unvalidated, not valid",
-			SchemaVersion, SchemaVersionV2)
+				"(expected %d, %d or %d); an undeclared version is unvalidated, not valid",
+			SchemaVersion, SchemaVersionV2, SchemaVersionV3)
 	}
 	switch *probe.SchemaVersion {
 	case SchemaVersion:
 		return ValidateRawAgainstSchema(raw)
 	case SchemaVersionV2:
 		return ValidateRawAgainstSchemaV2(raw)
+	case SchemaVersionV3:
+		return ValidateRawAgainstSchemaV3(raw)
 	default:
 		return fmt.Errorf(
-			"sidecar declares schema_version %d, which this binary does not know (expected %d or %d) — "+
+			"sidecar declares schema_version %d, which this binary does not know (expected %d, %d or %d) — "+
 				"a newer sidecar than this edikt understands; upgrade edikt rather than downgrading the sidecar",
-			*probe.SchemaVersion, SchemaVersion, SchemaVersionV2)
+			*probe.SchemaVersion, SchemaVersion, SchemaVersionV2, SchemaVersionV3)
 	}
 }

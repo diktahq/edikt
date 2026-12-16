@@ -452,3 +452,22 @@ func TestEmptyMatrixIsNotCoverage(t *testing.T) {
 		t.Fatal("an empty matrix recorded successfully — zero scenarios must not read as a corpus")
 	}
 }
+
+func TestCommandRowsStayOutsideShimCorpus(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "registry.yaml")
+	body := "schema_version: 1\nhooks:\n  - name: fixture\n    event: SessionStart\n    file: fixture.sh\n    class: injector\n    status: migrated\n  - name: fixture\n    host: codex\n    event: SessionStart\n    command: edikt hook run fixture --host codex\n    class: injector\n    status: migrated\n"
+	if err := os.WriteFile(path, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	f, err := LoadRegistry(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if names := f.Names(); len(names) != 1 || names[0] != "fixture" {
+		t.Fatalf("shim names: %v", names)
+	}
+	row, err := f.Row("fixture")
+	if err != nil || row.File != "fixture.sh" {
+		t.Fatalf("shim resolution: %+v %v", row, err)
+	}
+}

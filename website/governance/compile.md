@@ -143,14 +143,14 @@ Compile takes an advisory file-lock at `.edikt/state/compile.lock`. A second inv
 - **Ambient core** — `.claude/rules/governance.md`. Loaded on every edit (`paths: "**/*"`). It carries only pathless-invariant canonical statements — the handful of rules that hold everywhere, no exceptions, regardless of what file is touched — plus a one-line topic index. No routing table, no aggregate reminders, no verification checklist.
 
   Each topic's line in that index is its **approved registry description**, and a description is capped at **160 characters**. Approving a longer one is refused with `error: description is N chars (max 160)`. The cap exists because this file loads on every edit in every session: 160 characters is roughly the 25-token per-topic budget the ambient index is priced at. A description that will not fit usually signals a topic that should be split rather than compressed.
-- **Scoped topic files** — `.claude/rules/governance/<topic>.md`, one per topic, loaded automatically when the frontmatter `paths:` glob matches a touched file. Each carries a `Directives`/`Prohibitions` region (may be empty, meaning a topic with no directives — see [the single-home rule](#the-single-home-rule-scoped-directive-text-renders-exactly-once) below), a hand-authored `ManualDirectives` region (may also be empty), and always-present `Reminders` and `Verification Checklist` sections built from that topic's directives. A topic whose contributing sidecars declare no `paths:` at all renders no topic file — it's reached only through its skill package instead.
+- **Scoped topic files** — `.claude/rules/governance/<topic>.md`, one per topic, loaded automatically when the frontmatter `paths:` glob matches a touched file. Each carries a `Directives`/`Prohibitions` region (may be empty, meaning a topic with no directives — see [the single-home rule](#the-single-home-rule-scoped-directive-text-renders-exactly-once) below), a hand-authored `ManualDirectives` region (may also be empty), and a `Reminders` section only where reminders add to a rule. Verification items stay in sidecars. A topic whose contributing sidecars declare no `paths:` at all renders no topic file — it's reached only through its skill package instead.
 - **The delivery map** — `.claude/rules/governance/delivery-map.yaml`. A single glob-keyed YAML file, not meant for ambient reading and deliberately carrying no directive text: it is the routing record, not a delivery surface. Each entry under a glob key names a directive's `id`, its pinned `grade` (`must` or `advisory`, decided once at compile time — consumers never re-derive it), its `class`, its `topic`, and the `surface` that delivers it. It is the one source of path→directive scope, read by `bin/edikt hook match`, `edikt gov scope`, the session tally and the prune counter. A single directive appears under every glob it matches, not once per directive.
 - **The manifest** — `.claude/rules/governance/manifest.yaml`. Lists every surface this compile produced, each with the SHA-256 of its bytes, and nothing else — no timestamp, deliberately, so the manifest is byte-identical for byte-identical input and freshness checking can tell stale from recompiled. It cannot hash itself and omits itself from its own surface list.
 
 A reader can tell which surface they're looking at from its shape alone:
 
 - Ambient core — `paths: "**/*"`, almost no body.
-- Topic file — a topic-scoped `paths:` list, a `Directives`/`Prohibitions`/`ManualDirectives` triad, always a Reminders + Verification Checklist tail.
+- Topic file — a topic-scoped `paths:` list, a `Directives`/`Prohibitions`/`ManualDirectives` triad, a Reminders section only where reminders add to a rule. Verification items stay in sidecars.
 - Delivery map — pure YAML keyed by glob, never prose, and never directive text.
 - Manifest — a flat list of `path` + `kind` + `sha256` triples.
 
@@ -181,7 +181,7 @@ Schema 3's ambient-token reduction opens a gap: a directive scoped to, say, `too
 | Surface | When it loads | What it carries |
 |---|---|---|
 | Ambient core | Every edit | The pathless invariants that hold everywhere, plus a one-line topic index |
-| Topic file | The host matches a touched path against its `paths:` frontmatter | Every directive of that topic, its Reminders, its Verification Checklist |
+| Topic file | The host matches a touched path against its `paths:` frontmatter | Every directive and prohibition of that topic, with reminders only where they add to a rule |
 | Skill package | The task language selects it — before anything has been touched | A topic with no scoped rules file, in full |
 | `delivery-map.yaml` | Never — it is not a delivery surface | Routing only: which directive governs which path, at which grade, through which surface |
 
@@ -228,8 +228,8 @@ All five sections loaded on every single edit, regardless of relevance — inclu
 |---|---|---|
 | Non-Negotiable Constraints | Ambient core's single constraint | Same role, but no longer bundled with three other always-loaded sections |
 | Routing Table (629 keyword terms) | One-line topic index + automatic `paths:` loading + skill-package matching | Keyword matching → structural path matching |
-| Reminders (aggregate, always loaded) | Per-topic Reminders section | Scope shrank from "every edit" to "edits that match this topic" |
-| Verification Checklist (aggregate, always loaded) | Per-topic Verification Checklist section | Same shrink — content didn't disappear, its scope did |
+| Reminders (aggregate, always loaded) | Per-topic reminders only where they add to a rule | Reminders restating a directive of their own record are omitted |
+| Verification Checklist (aggregate, always loaded) | Sidecar `verification:` arrays | Retained for verification tooling and scoring; omitted from writer surfaces |
 | Bottom restatement block | *(nothing)* | Dropped outright — the ambient core states its constraints exactly once |
 
 Any description of a single `governance.md` with a routing table, or of directives as always loaded regardless of the file being touched, is describing this retired model.
@@ -255,7 +255,7 @@ The hash is **never committed**. It's recomputed on every read. This means a sid
 
 ## Migration from in-body sentinels
 
-If your project still has `[edikt:directives:start]` blocks inside `.md` files (legacy format), `/edikt:gov:compile` refuses to run until you migrate. Run `/edikt:upgrade` and accept the migration prompt; or run `edikt migrate sidecars --dry-run` followed by `--apply` directly. See [Sidecar Migration](/guides/sidecar-migration) for the walkthrough.
+If your project still has `[edikt:directives:start]` blocks inside `.md` files (legacy format), `/edikt:gov:compile` refuses to run until you migrate. Run `/edikt:migrate` (`/edikt:upgrade` detects the blocks and points you there); or run `edikt migrate lift --dry-run` followed by `--apply` directly (`migrate sidecars` is a deprecated alias). See [Sidecar Migration](/guides/sidecar-migration) for the walkthrough.
 
 ## Commands
 

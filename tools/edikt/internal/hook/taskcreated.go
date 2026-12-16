@@ -43,7 +43,7 @@ func taskCreated(inv *Invocation) Result {
 
 	// ── python3 preflight (F-074/F-075 loud-failure bar) ────────────────────
 	// task-created.sh's own preflight runs BEFORE it reads stdin at all —
-	// unlike subagent-start.sh/worktree-create.sh/worktree-remove.sh below,
+	// unlike subagent-start.sh below,
 	// whose `INPUT=$(cat)` comes first.
 	if !commandAvailable("python3") {
 		fmt.Fprintln(inv.Stderr, "edikt: task-created — python3 not found; this task was not logged (plan-phase attribution lost)")

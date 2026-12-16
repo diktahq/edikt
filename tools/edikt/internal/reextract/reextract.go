@@ -403,6 +403,7 @@ func Run(opts Options) (*Result, error) {
 	}
 	planOut, planErr := phasea.Plan(phasea.PlanOptions{
 		ProjectRoot:  opts.ProjectRoot,
+		Retranslate:  true,
 		Force:        opts.Force,
 		Artifacts:    parents,
 		ContractLead: func(r string) string { return ReportInstalledContract(r).Summary },

@@ -57,7 +57,7 @@ The default template produces:
 ## When NOT to apply
 ```
 
-The `## Rules` section is what the extractor reads. Each bullet must use MUST or NEVER — soft language ("should", "prefer") is rejected with a warning. See [Guidelines](/governance/guidelines) for details. In v0.6.0+ the prose template carries no in-body directives block — the generated directives land in the sibling sidecar shown under [Output](#output-v060).
+The `## Rules` section is what the extractor reads. Each bullet must use MUST or NEVER — soft language ("should", "prefer") is rejected with a warning. See [Guidelines](/governance/guidelines) for details. In v0.6.0+ the prose template carries no in-body directives block — the generated directives land in the sibling sidecar shown under [Output](#output-v0-6-0).
 
 ## Output (v0.6.0)
 

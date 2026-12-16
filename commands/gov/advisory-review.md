@@ -3,6 +3,7 @@ name: gov:advisory-review
 description: "Advisory sidecar-regeneration review — reads already-compiled sidecars, suggests re-generation with a reason. Never writes, never invokes gov compile."
 effort: medium
 allowed-tools:
+  - Grep
   - Glob
   - Read
   - Agent
@@ -11,7 +12,7 @@ context: fork
 
 # edikt:gov:advisory-review
 
-Reads already-compiled `.edikt.yaml` sidecars — never the parent `.md` source — and, per
+Checks parent heading counts separately, then reads compiled `.edikt.yaml` sidecars and, per
 artifact, judges whether the compiled directives look stale or wrong enough to warrant
 regeneration. Dispatches `governance-verifier` as the judge, the same skeptical-fork
 primitive the behavioral-adherence judging phase uses.
@@ -60,9 +61,27 @@ stem), or take the full set on `--all`. An unmatched requested ID prints
 
 ### 2. Read each sidecar (compiled state only)
 
-For each target, Read the `.edikt.yaml` file directly. Do **not** Read the co-located parent
-`.md` — that is raw source, out of scope for this command by design (see "What this command
-cannot see" above).
+For each target, Read the `.edikt.yaml` file directly. Do **not** Read the parent body
+or include parent content or heading counts in the judge prompt.
+
+### 2a. Confirmation lint
+
+For each selected sidecar, replace the final `.edikt.yaml` in its resolved path with
+`.md`. Check even sidecars with empty reminders and verification lists. Keep these
+findings separate from the judge verdict and regeneration count in step 4.
+Use Grep on the resolved parent Markdown file. Replace `<parent.md>` with
+that single file's path. Only the heading count belongs in this check.
+
+```json
+{"path": "<parent.md>", "pattern": "^ {0,3}#{2,4}[[:blank:]]+(confirmation|enforcement|verification)([^[:alnum:]_]|$)", "-i": true, "output_mode": "count"}
+```
+
+- On zero matches in a readable file, print `[FLAG] <artifact_id> — missing Confirmation, Enforcement or Verification section`.
+- On a missing or unreadable parent or a failed search, print `[UNMEASURED] <artifact_id> — could not check confirmation headings`.
+- On a match, continue silently.
+
+Substitute the actual artifact ID in each message. This check is advisory.
+It must never generate a section, add checklist items, edit a record or block the next step.
 
 ### 3. Dispatch the judge (per sidecar, concurrent — foreground, not background)
 

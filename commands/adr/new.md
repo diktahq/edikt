@@ -4,6 +4,7 @@ description: "Capture an architecture decision record — from scratch or from t
 effort: normal
 argument-hint: "[decision topic] — omit to extract from conversation"
 allowed-tools:
+  - Grep
   - Read
   - Write
   - Bash
@@ -220,6 +221,8 @@ Before writing the file, draft the Decision section and validate each directive 
 
 **Write with enforcement-grade language from the start.** Every statement in the Decision section becomes a compiled governance directive. Write them as if they're rules Claude will follow literally — because they are.
 
+Rule sentences: modal wording anywhere, or any sentence under ## Decision (ADRs) or ## Statement (invariants).
+
 Rules for writing the Decision section:
 
 1. **Hard constraints use MUST or NEVER** (uppercase) with a one-clause reason after the dash. Example: "Domain classes MUST NOT import from infrastructure namespaces — dependency inversion keeps the domain testable without framework coupling."
@@ -426,6 +429,23 @@ An ADR should cover ONE decision, not a design document. If it exceeds 2 pages, 
 ---
 
 REMEMBER: An ADR captures a DECISION with trade-offs, not a preference. It must include a Confirmation section describing how to verify the decision is being followed. If it exceeds 2 pages, it's a spec, not an ADR.
+
+### 5a. Confirmation lint
+
+Run this on the just-written draft, including drafts using a custom template.
+Use Grep on the resolved parent Markdown file. Replace `<parent.md>` with
+that single file's path. Only the heading count belongs in this check.
+
+```json
+{"path": "<parent.md>", "pattern": "^ {0,3}#{2,4}[[:blank:]]+(confirmation|enforcement|verification)([^[:alnum:]_]|$)", "-i": true, "output_mode": "count"}
+```
+
+- On zero matches in a readable file, print `[FLAG] <artifact_id> — missing Confirmation, Enforcement or Verification section`.
+- On a missing or unreadable parent or a failed search, print `[UNMEASURED] <artifact_id> — could not check confirmation headings`.
+- On a match, continue silently.
+
+Substitute the actual artifact ID in each message. This check is advisory.
+It must never generate a section, add checklist items, edit a record or block the next step.
 
 ### 5b. Structural gate (deterministic — GL-001 G2) — REQUIRED before the sidecar
 

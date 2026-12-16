@@ -13,6 +13,7 @@ import (
 	"os"
 	"path/filepath"
 	"regexp"
+	"slices"
 	"strings"
 
 	"github.com/diktahq/edikt/tools/edikt/internal/sidecar"
@@ -32,7 +33,7 @@ var mustNotRe = regexp.MustCompile(`\b(MUST NOT|NEVER)\b`)
 
 // runRejectedOptionsCheck walks the decisions directory and warns for every
 // ADR that has ≥2 Considered Options but no prohibition coverage. Coverage
-// = len(prohibitions[]) + count(manual_directives matching mustNotRe).
+// = count(unsuppressed prohibitions) + count(manual_directives matching mustNotRe).
 //
 // Returns (warns, ran). ran is false when the decisions dir is absent
 // (non-edikt project root or pre-init state).
@@ -94,6 +95,11 @@ func runRejectedOptionsCheck(projectRoot string, w io.Writer) (warns int, ran bo
 		}
 
 		coverage := len(sc.Prohibitions)
+		for _, p := range sc.Prohibitions {
+			if slices.Contains(sc.SuppressedProhibitions, p.Text) {
+				coverage--
+			}
+		}
 		for _, md := range sc.ManualDirectives {
 			if mustNotRe.MatchString(md) {
 				coverage++

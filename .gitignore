@@ -7,7 +7,6 @@ docs/plans/
 .DS_Store
 .idea/
 memory/
-/AGENTS.md
 test/experiments/directive-effect/*
 !test/experiments/directive-effect/run.sh
 test/experiments/long-running/*
@@ -118,3 +117,9 @@ test/integration/*.egg-info/
 # ADR-084's frontdoor.go writes verb_invoked entries here too). Local state
 # from actually running the binary in this checkout, never source.
 /events.jsonl
+
+# Loop scratch state stays local. Markdown notes are tracked project history.
+/.loop/*
+!/.loop/notes/
+/.loop/notes/*
+!/.loop/notes/*.md

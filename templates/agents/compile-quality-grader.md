@@ -1,6 +1,5 @@
 ---
 name: compile-quality-grader
-model: opus
 tools: [Read, Grep, Glob]
 disallowedTools: [Write, Edit, Bash, Agent]
 description: "LLM-as-judge for compiled-governance editorial quality. Read-only; reads the .claude/rules/governance/ tree and a rubric, scores four dimensions 0-10, emits a JSON report per compile-quality-report.v1.schema.json. Generic — applies to any project's compiled governance."
@@ -134,3 +133,7 @@ Field notes:
 - Anchor every finding in a specific file and location. No vague verdicts.
 - Emit ONLY the single JSON object on stdout. No prose, no logs, no progress
   chatter.
+
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.

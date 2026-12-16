@@ -11,9 +11,12 @@ package cmd
 // finding was about.
 
 import (
+	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 )
@@ -125,4 +128,77 @@ func TestInstallSettingsRepair_ProjectOutsideProjectRefused(t *testing.T) {
 	}
 	t.Chdir(sub)
 	assertRefused(t, "a directory under $HOME whose only .edikt is the global home")
+}
+
+// Exercise the shipped template through the same command both installer
+// modes use. Working inside a project must not turn a global install into
+// a second registration of every hook.
+func TestInstallSettings_OnlyProjectRegistersHooks(t *testing.T) {
+	home, user, _ := isolateSettingsEnv(t)
+	root, err := filepath.Abs("../../..")
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("EDIKT_ROOT", root)
+	project := t.TempDir()
+	t.Chdir(project)
+	projProfile := filepath.Join(project, ".claude")
+	userProfile := filepath.Dir(user)
+	if err := os.Remove(user); err != nil {
+		t.Fatal(err)
+	}
+	write := func(scope, profile, dir string) {
+		t.Helper()
+		t.Setenv("EDIKT_SETTINGS_SCOPE", scope)
+		t.Setenv("CLAUDE_HOME", profile)
+		t.Setenv("EDIKT_HOOK_DIR", filepath.Join(dir, ".edikt", "hooks"))
+		if err := installSettingsCmd.RunE(installSettingsCmd, nil); err != nil {
+			t.Fatal(err)
+		}
+	}
+	for i := 0; i < 2; i++ {
+		write("global", userProfile, home)
+		write("project", projProfile, project)
+		userRaw, err := os.ReadFile(user)
+		if err != nil || bytes.Contains(userRaw, []byte(`"hooks":`)) || !bytes.Contains(userRaw, []byte(`"permissions":`)) || !bytes.Contains(userRaw, []byte("status-line.sh")) {
+			t.Fatalf("global settings after pass %d: %s (%v)", i, userRaw, err)
+		}
+		want, err := hookBasenames(filepath.Join(root, "templates", "settings.json.tmpl"))
+		if err != nil || len(want) == 0 {
+			t.Fatalf("missing template registrations: %v", err)
+		}
+		got, err := hookBasenames(filepath.Join(projProfile, "settings.json"))
+		if err != nil || !reflect.DeepEqual(got, want) {
+			t.Fatalf("project registrations after pass %d: %v, want %v (%v)", i, got, want, err)
+		}
+		if dups := dualHookRegistrations(userProfile, project); len(dups) > 0 {
+			t.Fatalf("dual registrations: %v", dups)
+		}
+	}
+	// A legacy registration needs consent to remove. A custom hook and
+	// custom top-level settings must also survive the next global install.
+	const existing = `{"theme":"dark","statusLine":{"type":"command","command":"mine"},"hooks":{"Stop":[{"matcher":"custom","hooks":[{"type":"command","command":"$HOME/.edikt/hooks/stop-hook.sh"},{"type":"prompt","prompt":"keep me"}]}]}}`
+	// Use a clean user profile to model a pre-sidecar install.
+	legacy := t.TempDir()
+	path := filepath.Join(legacy, "settings.json")
+	if err := os.WriteFile(path, []byte(existing), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	write("", legacy, home)
+	write("global", legacy, home)
+	if info, err := os.Stat(path); err != nil || info.Mode().Perm() != 0o600 {
+		t.Fatalf("private profile permissions changed: %v, %v", info, err)
+	}
+	raw, err := os.ReadFile(path)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var before, after map[string]any
+	if json.Unmarshal([]byte(existing), &before) != nil || json.Unmarshal(raw, &after) != nil {
+		t.Fatalf("invalid settings: %s", raw)
+	}
+	delete(after, "permissions")
+	if !reflect.DeepEqual(before, after) {
+		t.Fatalf("global reinstall changed unmanaged settings: %s", raw)
+	}
 }

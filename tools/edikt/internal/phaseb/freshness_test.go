@@ -186,3 +186,95 @@ func TestRenderFreshness_DetectsAnOrphanedSurface_RealCallShape(t *testing.T) {
 			"the way production code actually constructs it (OutDir/IndexPath unset). got: %v", drifts)
 	}
 }
+
+// TestRenderFreshness_CompileAfterAVersionChangeLeavesCheckClean is issue #20
+// item 5: a compile that succeeds must leave --check clean.
+//
+// The topic template stamps the compiler's version into every topic file, and
+// the skip-if-unchanged key covered the sidecars and not that version. A tree
+// rendered by one release and recompiled by the next kept the old stamp in
+// every topic whose sidecars had not moved, while the check rendered the new
+// one: compile exited 0, --check called every such topic stale, and no number
+// of compiles cleared it.
+func TestRenderFreshness_CompileAfterAVersionChangeLeavesCheckClean(t *testing.T) {
+	root := t.TempDir()
+	pair := mkPair(t, root, "ADR-001-test", "alpha", []sidecar.Directive{
+		{Text: "Alpha rule. (ref: ADR-001)", SourceExcerpt: sidecar.SourceExcerpt{LineStart: 1, LineEnd: 1, Quote: "x"}},
+	})
+	pair.ArtifactID = "ADR-001"
+	pairs := []sidecar.Pair{pair}
+
+	previous := freshnessOpts(root)
+	previous.CompilerVersion = "0.9.0"
+	if _, err := Merge(root, pairs, previous); err != nil {
+		t.Fatalf("merge (previous release): %v", err)
+	}
+
+	current := freshnessOpts(root)
+	current.CompilerVersion = "0.9.1"
+	if _, err := Merge(root, pairs, current); err != nil {
+		t.Fatalf("merge (current release): %v", err)
+	}
+
+	drifts, err := CheckRenderFreshness(root, pairs, current)
+	if err != nil {
+		t.Fatalf("freshness check: %v", err)
+	}
+	if len(drifts) != 0 {
+		t.Fatalf("compile succeeded and --check still reports %d stale surface(s): %v", len(drifts), drifts)
+	}
+}
+
+// TestRenderFreshness_ShippedSkillIsNotAnOrphan is issue #20 item 6.
+//
+// `/edikt:upgrade` installs the methodology skill from templates/skills/ into
+// .claude/skills/edikt-governance-authoring/. Compile did not write it, so no
+// sidecar produces it — and the check, which claimed every `edikt-*` skill
+// directory by name, called it an orphan and printed `rm -rf` for a file the
+// next upgrade reinstalls. Ownership has to be provable (INV-019): the check
+// claims a skill only when it carries the marker compile writes.
+func TestRenderFreshness_ShippedSkillIsNotAnOrphan(t *testing.T) {
+	root := t.TempDir()
+	p := mkPair(t, root, "ADR-001-test", "alpha", []sidecar.Directive{
+		{Text: "Alpha rule. (ref: ADR-001)", SourceExcerpt: sidecar.SourceExcerpt{LineStart: 1, LineEnd: 1, Quote: "x"}},
+	})
+	p.ArtifactID = "ADR-001"
+	pairs := []sidecar.Pair{p}
+	if _, err := Merge(root, pairs, freshnessOpts(root)); err != nil {
+		t.Fatalf("merge: %v", err)
+	}
+
+	write := func(name, body string) string {
+		t.Helper()
+		dir := filepath.Join(root, ".claude", "skills", name)
+		if err := os.MkdirAll(dir, 0o755); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "SKILL.md"), []byte(body), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return ".claude/skills/" + name + "/SKILL.md"
+	}
+	// The shape templates/skills/ ships: frontmatter, then the body, no marker.
+	shipped := write("edikt-governance-authoring",
+		"---\nname: edikt-governance-authoring\ndescription: \"x\"\n---\n\n# Governance Authoring\n")
+	// A package compile wrote for a topic no sidecar claims any more.
+	compiled := write("edikt-ghost", RenderSkill(SkillView{Topic: "ghost", Sources: []string{"ADR-099"}}))
+
+	drifts, err := CheckRenderFreshness(root, pairs, freshnessOpts(root))
+	if err != nil {
+		t.Fatalf("freshness check: %v", err)
+	}
+	sawCompiled := false
+	for _, d := range drifts {
+		if d.Path == shipped {
+			t.Errorf("a skill compile did not write was reported as an orphan, with a delete remedy: %s", d)
+		}
+		if d.Path == compiled && d.Kind == "unexpected" {
+			sawCompiled = true
+		}
+	}
+	if !sawCompiled {
+		t.Errorf("a compiled skill package with no source was not reported; got: %v", drifts)
+	}
+}

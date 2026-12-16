@@ -52,7 +52,7 @@ type Decision int
 
 const (
 	Proceed            Decision = iota // allow, silent
-	ProceedWithWarning                 // allow; root now recorded (TOFU); surface Message
+	ProceedWithWarning                 // allow; surface Message, including any recording failure
 	Refuse                             // deny; surface Message and exit non-zero
 )
 
@@ -77,7 +77,8 @@ func Mode() string {
 //     disabled → Proceed (silent).
 //     block    → Refuse (with an actionable message).
 //     warn     → ProceedWithWarning: the root is recorded (trust-on-first-use,
-//     so the notice fires once) and the warning text is returned.
+//     so the notice fires once) and the warning text is returned. If recording
+//     fails, proceed with a warning that explains the notice will repeat.
 func Evaluate(projectRoot string, explicitTrust bool) (Decision, string) {
 	if explicitTrust {
 		_ = Record(projectRoot)
@@ -92,7 +93,13 @@ func Evaluate(projectRoot string, explicitTrust bool) (Decision, string) {
 	case ModeBlock:
 		return Refuse, UntrustedMessage(projectRoot)
 	default: // warn — trust-on-first-use
-		_ = Record(projectRoot)
+		if err := Record(projectRoot); err != nil {
+			return ProceedWithWarning, fmt.Sprintf(
+				"edikt: running this project's repo-defined verify: commands (%s), but trust could not be recorded: %v.\n"+
+					"  The notice will appear again next run. verify: fields run arbitrary shell from the repo's sidecars.\n"+
+					"  To require explicit approval for unknown repos, set EDIKT_VERIFY_TRUST_MODE=block.",
+				Realpath(projectRoot), err)
+		}
 		return ProceedWithWarning, WarnMessage(projectRoot)
 	}
 }

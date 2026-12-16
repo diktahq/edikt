@@ -24,7 +24,6 @@
         "required": [
           "name",
           "event",
-          "file",
           "class",
           "status"
         ],
@@ -55,8 +54,6 @@
               "TaskCompleted",
               "TaskCreated",
               "UserPromptSubmit",
-              "WorktreeCreate",
-              "WorktreeRemove",
               "statusLine",
               null
             ],
@@ -98,8 +95,53 @@
             "type": "integer",
             "minimum": 0,
             "description": "Informational only — the python3 invocation count measured at spec-authoring time (re-measured from ADR-058's stale 19-of-22 figure), carried here so a reader can see the per-hook removal target without re-running grep. Not consumed by any gate; drifts out of date the moment a hook migrates and that is expected."
+          },
+          "host": {
+            "type": "string",
+            "enum": [
+              "claude",
+              "codex"
+            ]
+          },
+          "command": {
+            "type": "string",
+            "pattern": "^edikt hook run [a-z][a-z0-9-]* --host codex$"
           }
-        }
+        },
+        "oneOf": [
+          {
+            "required": [
+              "file"
+            ],
+            "not": {
+              "required": [
+                "command"
+              ]
+            }
+          },
+          {
+            "required": [
+              "command",
+              "host"
+            ],
+            "not": {
+              "required": [
+                "file"
+              ]
+            },
+            "properties": {
+              "host": {
+                "const": "codex"
+              },
+              "event": {
+                "enum": [
+                  "SessionStart",
+                  "PreToolUse"
+                ]
+              }
+            }
+          }
+        ]
       }
     },
     "retired": {

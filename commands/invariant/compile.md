@@ -173,6 +173,23 @@ the next dispatch:
   nothing else changed), then A3 and A4 again.
 - any other status with an empty `correction_prompt` — report it; do not re-dispatch.
 
+**When a round ends without a passing write** (diverged, attempts used up, or the
+user stops), stop and report each failing item's recovery path. Its pre-dispatch
+sidecar, including rule ids, approvals and verify commands, is in
+`.edikt/state/phasea/<plan_id>.pins/<item_id>.yaml`. If restore quarantined the
+write, the live sidecar path is empty until that pin is copied back. Show the
+exact recovery command, substituting the validated plan's `plan_id`, `item_id`
+and `expected_output.path`:
+
+```bash
+cp -- ".edikt/state/phasea/<plan_id>.pins/<item_id>.yaml" "<expected_output.path>"
+```
+
+Name a missing or unreadable pin instead of promising recovery from it. Copying
+the pin back recovers the prior sidecar; it is not a passing extraction. Do not
+copy it back during a retry or verify the recovered bytes against this plan.
+After recovery, re-request the artifact with this compile command.
+
 `lossless-loss` can come from any re-extraction of an existing sidecar: the output dropped a
 directive or prohibition body whose source prose is still in the artifact. Its
 `correction_prompt` names each lost body and its line range. The remedies are that correction
@@ -185,8 +202,10 @@ recorded.
 **The agent's completion message is NOT evidence.** The receipt is what says the sidecar
 landed. A1 copies each item's whole pre-dispatch sidecar aside before the extractor runs, and
 A3 compares against that copy, so "unchanged" is measured rather than noticed. A receipt item
-at `ok` means `expected_output.path` exists, parses, validates against `gov-sidecar.v2`, and
-quotes its parent byte-exactly. Only an `ok` item proceeds to the comparison below.
+at `ok` means `expected_output.path` exists, parses, validates against the schema selected
+by its declared `schema_version` (`gov-sidecar.v3` for current output), and its rule quotes
+are uniquely located in its parent under whitespace normalization. Only an `ok` item
+proceeds to the comparison below.
 
 **Report counts from the receipt, never from the extractor's hand-back:** each item's
 `status`, `anchors_valid`, `anchors_whitespace_only` and `needs_review` (an absent count is
@@ -216,7 +235,7 @@ Compare the new sidecar to its prior version using canonical YAML serialization:
 
 ```bash
 canonicalize() {
-  edikt util yaml canonicalize "$1"
+  edikt util yaml canonicalize "${1}"
 }
 ```
 

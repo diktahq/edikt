@@ -38,7 +38,7 @@ _ok() { [ -x "$1" ] || return 1; [ "$1" = "$_G" ] && return 0; grep -qF "\"$(pwd
 EDIKT_BIN=""
 for c in "${PWD}/.edikt/bin/edikt" "${PWD}/bin/edikt" "$_G"; do _ok "$c" && { EDIKT_BIN="$c"; break; }; done
 [ -n "$EDIKT_BIN" ] || { command -v edikt >/dev/null 2>&1 && EDIKT_BIN="edikt"; }
-[ -n "$EDIKT_BIN" ] || { printf '%s\n' '{"hookSpecificOutput":{"additionalContext":"⚠ edikt: bin/edikt not found on any trusted discovery rung — hook phase-end-detector did not run (cause: binary-absent). Run /edikt:doctor to diagnose.","hookEventName":"Stop"},"systemMessage":"⚠ edikt: bin/edikt not found on any trusted discovery rung — hook phase-end-detector did not run (cause: binary-absent). Run /edikt:doctor to diagnose."}'; exit 0; }
+[ -n "$EDIKT_BIN" ] || { if [ "${EDIKT_UNATTENDED:-}" != "1" ]; then printf '%s\n' '{"hookSpecificOutput":{"additionalContext":"⚠ edikt: launcher not found in any trusted location — hook phase-end-detector did not run (cause: binary-absent). Run /edikt:doctor to diagnose.","hookEventName":"Stop"},"systemMessage":"⚠ edikt: launcher not found in any trusted location — hook phase-end-detector did not run (cause: binary-absent). Run /edikt:doctor to diagnose."}'; fi; exit 0; }
 
 # The CLI this caller dispatches, and whether it is present. Both are passed to
 # the binary as DATA: the binary must not look for a model CLI itself (that is
@@ -106,6 +106,10 @@ while [ "$_STEP" -le 4 ]; do
       _DEXIT=$?
       ;;
     2)
+      _MODEL_ARGS=()
+      if [ -s "$_RUN/model" ]; then
+        _MODEL_ARGS=(--model "$(cat "$_RUN/model")")
+      fi
       # L1 evaluator. stderr is folded into the captured output because the
       # verdict parser treats an auth complaint as evidence, not as noise.
       # --safe-mode, not --bare: both keep hooks (so this Stop hook cannot
@@ -116,7 +120,7 @@ while [ "$_STEP" -le 4 ]; do
         --system-prompt "$(cat "$_RUN/sysprompt" 2>/dev/null)" \
         --allowedTools "Read,Grep,Glob,Bash" \
         --disallowedTools "Write,Edit" \
-        --model "$(cat "$_RUN/model" 2>/dev/null)" \
+        "${_MODEL_ARGS[@]+"${_MODEL_ARGS[@]}"}" \
         --output-format text \
         --safe-mode > "$_DOUT" 2>&1
       _DEXIT=$?

@@ -11,17 +11,26 @@ import (
 	"github.com/diktahq/edikt/tools/edikt/internal/sidecar"
 )
 
-// #7 (c3-c), through the built binary: an extractor re-wraps a quote, restore
-// quarantines the sidecar, and verify used to report output-missing with no
-// defect axis and no correction prompt — so the documented seeded retry had
-// nothing to carry. The receipt a caller reads must now say defect_axis
-// anchor and carry a correction_prompt with the parent's exact bytes.
-func TestPhaseaBlackbox_WrappedQuoteCarriesAnchorCorrection(t *testing.T) {
+// A wrapped quote is accepted through the built binary without correction.
+func TestPhaseaBlackbox_WrappedQuoteNeedsNoCorrection(t *testing.T) {
+	testPhaseaBlackboxQuote(t,
+		"The extractor MUST quote the artifact byte-exactly at the recorded range.",
+		phasea.StatusOK, "none", phasea.ExitVerifyOK)
+}
+
+func TestPhaseaBlackbox_SplicedQuoteCarriesAnchorCorrection(t *testing.T) {
+	testPhaseaBlackboxQuote(t,
+		"The extractor MUST quote the artifact. It MUST NOT splice two sentences together.",
+		phasea.StatusAnchorInvalid, "anchor", phasea.ExitVerifyIncomplete)
+}
+
+func testPhaseaBlackboxQuote(t *testing.T, quote, wantStatus, wantAxis string, wantExit int) {
+	t.Helper()
 	p := &bbProject{root: t.TempDir(), home: t.TempDir()}
 	bbWriteExtractorAgent(t, p.root, 11)
 	bbWriteConfig(t, p.root, "")
-	// Lines 5-6 of the ADR bbWriteADR writes.
-	p.adr = bbWriteADR(t, p.root, "ADR-900", "The extractor MUST quote the artifact\nbyte-exactly at the recorded range.")
+	// Lines 5-7 of the ADR bbWriteADR writes.
+	p.adr = bbWriteADR(t, p.root, "ADR-900", "The extractor MUST quote the artifact\nbyte-exactly at the recorded range.\nIt MUST NOT splice two sentences together.")
 
 	id, msg, code := p.planArtifact(t, "--bootstrap")
 	if code != 0 || id == "" {
@@ -32,9 +41,8 @@ func TestPhaseaBlackbox_WrappedQuoteCarriesAnchorCorrection(t *testing.T) {
 		Topic:         "testing",
 		Path:          "docs/architecture/decisions/" + filepath.Base(p.adr),
 		Directives: []sidecar.Directive{{
-			Text: "The extractor MUST quote the artifact byte-exactly. (ref: ADR-900)",
-			SourceExcerpts: []sidecar.SourceExcerpt{{LineStart: 5, LineEnd: 6,
-				Quote: "The extractor MUST quote the artifact byte-exactly at the recorded range."}},
+			Text:           "The extractor MUST quote the artifact byte-exactly. (ref: ADR-900)",
+			SourceExcerpts: []sidecar.SourceExcerpt{{LineStart: 5, LineEnd: 7, Quote: quote}},
 		}},
 	})
 	if err != nil {
@@ -45,7 +53,7 @@ func TestPhaseaBlackbox_WrappedQuoteCarriesAnchorCorrection(t *testing.T) {
 	}
 
 	p.mustExit(t, phasea.ExitRestoreOK, "phasea", "restore", "--plan", id)
-	out := p.mustExit(t, phasea.ExitVerifyIncomplete, "phasea", "verify", "--plan", id)
+	out := p.mustExit(t, wantExit, "phasea", "verify", "--plan", id)
 
 	raw, err := os.ReadFile(filepath.Join(p.root, ".edikt", "state", "phasea", id+".receipt.json"))
 	if err != nil {
@@ -56,18 +64,28 @@ func TestPhaseaBlackbox_WrappedQuoteCarriesAnchorCorrection(t *testing.T) {
 			Status           string `json:"status"`
 			DefectAxis       string `json:"defect_axis"`
 			CorrectionPrompt string `json:"correction_prompt"`
+			AnchorsBroken    int    `json:"anchors_broken"`
+			Diagnostic       string `json:"diagnostic"`
 		} `json:"items"`
 	}
 	if err := json.Unmarshal(raw, &rec); err != nil || len(rec.Items) != 1 {
 		t.Fatalf("receipt: %v %s", err, raw)
 	}
 	it := rec.Items[0]
-	if it.Status != phasea.StatusAnchorInvalid || it.DefectAxis != "anchor" {
-		t.Fatalf("status/defect_axis = %q/%q, want anchor-invalid/anchor\n%s", it.Status, it.DefectAxis, out)
+	if it.Status != wantStatus || it.DefectAxis != wantAxis {
+		t.Fatalf("status/defect_axis = %q/%q, want %s/%s\n%s", it.Status, it.DefectAxis, wantStatus, wantAxis, out)
 	}
-	for _, want := range []string{"lines 5-6", `"The extractor MUST quote the artifact\nbyte-exactly at the recorded range."`} {
-		if !strings.Contains(it.CorrectionPrompt, want) {
-			t.Errorf("correction_prompt omits %q:\n%s", want, it.CorrectionPrompt)
+	if wantStatus == phasea.StatusOK && it.CorrectionPrompt != "" {
+		t.Fatalf("valid wrapped quote requested for correction: %s", it.CorrectionPrompt)
+	}
+	if wantStatus == phasea.StatusAnchorInvalid {
+		if it.AnchorsBroken != 1 || !strings.Contains(it.Diagnostic, "quarantined by restore") {
+			t.Errorf("anchor fault did not reach receipt from quarantine: %+v", it)
+		}
+		for _, want := range []string{"CORRECTION PASS", "lines 5-7", "never splice"} {
+			if !strings.Contains(it.CorrectionPrompt, want) {
+				t.Errorf("correction_prompt omits %q:\n%s", want, it.CorrectionPrompt)
+			}
 		}
 	}
 }

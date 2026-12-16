@@ -6,10 +6,9 @@ package hook
 // Pairs with the existing subagent-stop.sh.
 //
 // UNLIKE task-created.go/task-completed.go, subagent-start.sh's own
-// `INPUT=$(cat)` runs BEFORE its python3 preflight — the same ordering
-// worktree-create.sh/worktree-remove.sh share, which is why their no-python3
-// corpus scenarios all need the `.corpus-bin` cat stand-in rather than a
-// plain empty PATH.
+// `INPUT=$(cat)` runs BEFORE its python3 preflight, which is why its
+// no-python3 corpus scenarios need the `.corpus-bin` cat stand-in rather than
+// a plain empty PATH.
 
 import (
 	"fmt"

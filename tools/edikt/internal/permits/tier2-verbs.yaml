@@ -34,3 +34,7 @@ verbs:
   audience: user
 - verb: hook
   audience: user
+- verb: review
+  audience: user
+- verb: config
+  audience: user

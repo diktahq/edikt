@@ -15,15 +15,20 @@ package hook
 // _base/project/docs/architecture/invariants/'s one fixture file.
 
 import (
-	"bytes"
 	"encoding/json"
 	"fmt"
 	"os"
 	"path/filepath"
+	"regexp"
+	"slices"
 	"sort"
 	"strings"
+	"unicode"
 
 	"github.com/diktahq/edikt/tools/edikt/internal/hook/adapter"
+	"github.com/diktahq/edikt/tools/edikt/internal/parse"
+	"github.com/diktahq/edikt/tools/edikt/internal/projectroot"
+	"github.com/diktahq/edikt/tools/edikt/internal/sidecar"
 )
 
 func init() {
@@ -60,7 +65,11 @@ func sessionCompact(inv *Invocation) Result {
 	if err != nil {
 		return Result{}
 	}
-	configPath := filepath.Join(cwd, ".edikt", "config.yaml")
+	root, ok := projectroot.Find(cwd)
+	if !ok {
+		return Result{}
+	}
+	configPath := filepath.Join(root, ".edikt", "config.yaml")
 	configBytes, err := os.ReadFile(configPath) //nolint:gosec // project-local config
 	if err != nil {
 		return Result{}
@@ -68,9 +77,8 @@ func sessionCompact(inv *Invocation) Result {
 
 	base := configBase(configBytes)
 	planDir := configPlanDir(configBytes, base)
-	planMsg := postCompactPlanMessage(cwd, planDir)
-	invMsg := postCompactInvariantsMessage(cwd, base)
-
+	planMsg := postCompactPlanMessage(root, planDir)
+	invMsg := postCompactInvariantsMessage(root, base)
 	if planMsg == "" && invMsg == "" {
 		return Result{}
 	}
@@ -85,19 +93,15 @@ func sessionCompact(inv *Invocation) Result {
 	return Result{Response: adapter.Response{Context: msg}}
 }
 
-func postCompactPlanMessage(cwd, planDir string) string {
-	// mostRecentPlanFile is handed the RELATIVE planDir, not
-	// filepath.Join(cwd, planDir): the process's actual working directory is
-	// always cwd (that is what os.Getwd() returned it as), so a relative
-	// path resolves identically — and, unlike an absolute one, matches what
-	// bash's own `ls -t "$PLAN_DIR"/*.md` produced (PLAN_DIR was never
-	// resolved to an absolute path there either). Joining cwd in produced an
-	// absolute planPath in the "Re-read <path> for full phase details."
-	// message — an observable behaviour change ADR-063's byte-for-byte
-	// parity charter forbids, caught by test/unit/hooks/test_post_compact.sh's
-	// mid-plan fixture once EDIKT_ROOT made that fixture reach the real
-	// binary instead of silently no-opping on binary resolution.
-	planPath := mostRecentPlanFile(planDir)
+func postCompactPlanMessage(root, planDir string) string {
+	// Look up relative plans under the project root even when the process
+	// runs in a subdirectory. Print the original root-relative spelling to
+	// preserve the shell hook's message bytes at the root.
+	lookupDir := planDir
+	if !filepath.IsAbs(lookupDir) {
+		lookupDir = filepath.Join(root, lookupDir)
+	}
+	planPath := mostRecentPlanFile(lookupDir)
 	if planPath == "" {
 		return ""
 	}
@@ -117,7 +121,7 @@ func postCompactPlanMessage(cwd, planDir string) string {
 		attempt = ""
 	}
 
-	evalState := filepath.Join(cwd, ".edikt", "state", "plan-eval", strings.TrimSuffix(filepath.Base(planPath), ".md")+"-eval.json")
+	evalState := filepath.Join(root, ".edikt", "state", "plan-eval", strings.TrimSuffix(filepath.Base(planPath), ".md")+"-eval.json")
 	failMsg := postCompactFailMessage(evalState)
 	contextMsg := postCompactContextMessage(body, phaseNum)
 
@@ -135,7 +139,7 @@ func postCompactPlanMessage(cwd, planDir string) string {
 	if contextMsg != "" {
 		msg += " " + contextMsg
 	}
-	msg += fmt.Sprintf(" Re-read %s for full phase details.", planPath)
+	msg += fmt.Sprintf(" Re-read %s for full phase details.", filepath.Join(planDir, filepath.Base(planPath)))
 	return msg
 }
 
@@ -202,11 +206,9 @@ func jsonScalarToString(raw json.RawMessage, def string) string {
 	return def
 }
 
-// postCompactInvariantsMessage mirrors:
-//
-//	for dir in "$BASE/invariants" "$BASE/architecture/invariants"; do [ -d "$dir" ] && INV_DIR="$dir" && break; done
-//	INV_COUNT=$(ls "$INV_DIR"/*.md | wc -l)
-//	INV_NAMES=$(ls "$INV_DIR"/*.md | xargs -I{} head -1 {} | sed 's/^# //' | paste -sd', ' -)
+// postCompactInvariantsMessage re-delivers the compiled statements, using
+// the source files for identity and status. Active files without a compiled
+// statement are named by the fallback path, with a notice of reduced delivery.
 func postCompactInvariantsMessage(cwd, base string) string {
 	var invDir string
 	for _, d := range []string{filepath.Join(base, "invariants"), filepath.Join(base, "architecture", "invariants")} {
@@ -226,30 +228,149 @@ func postCompactInvariantsMessage(cwd, base string) string {
 	var mdFiles []string
 	for _, e := range entries {
 		if !e.IsDir() && strings.HasSuffix(e.Name(), ".md") {
+			if skipped, _ := sidecar.IsSkipListed(filepath.Join(invDir, e.Name())); skipped {
+				continue
+			}
+			if excluded, _ := sidecar.StatusExcluded(sidecar.KindInvariant, filepath.Join(invDir, e.Name())); excluded {
+				continue
+			}
 			mdFiles = append(mdFiles, e.Name())
 		}
 	}
 	if len(mdFiles) == 0 {
 		return ""
 	}
-	sort.Strings(mdFiles) // matches `ls`'s default alphabetical order
-	var names []string
+	sort.Strings(mdFiles)                                                                                      // matches `ls`'s default alphabetical order
+	core, err := os.ReadFile(filepath.Join(cwd, filepath.FromSlash(adapter.RulesDirSegment), "governance.md")) //nolint:gosec // project-local compiled core
+	coreExists := err == nil
+	items, resolved := postCompactInvariantStatements(core, mdFiles)
+	fallbackCount := 0
+	refreshCount := 0
 	for _, f := range mdFiles {
-		body, rerr := os.ReadFile(filepath.Join(invDir, f)) //nolint:gosec // project-local invariant file
-		if rerr != nil {
+		if resolved[f] {
 			continue
 		}
-		names = append(names, strings.TrimPrefix(firstLine(body), "# "))
+		name := strings.TrimSuffix(f, ".md")
+		doc, err := parse.LoadDocument(filepath.Join(invDir, f))
+		if err == nil {
+			var title string
+			for _, line := range strings.FieldsFunc(doc.Frontmatter.Title, func(r rune) bool {
+				return strings.ContainsRune("\r\n\u2028\u2029\u0085", r)
+			}) {
+				if title = strings.TrimSpace(line); title != "" {
+					break
+				}
+			}
+			if title != "" {
+				name = title
+			} else {
+				for _, line := range strings.Split(parse.StripFrontmatter(doc.Body), "\n") {
+					if strings.HasPrefix(line, "# ") {
+						if heading := strings.TrimSpace(strings.TrimPrefix(line, "# ")); heading != "" {
+							name = heading
+							break
+						}
+					}
+				}
+			}
+		}
+		items = append(items, name)
+		fallbackCount++
+		if coreExists && postCompactInvariantCoreCandidate(filepath.Join(invDir, f)) {
+			refreshCount++
+		}
 	}
-	return fmt.Sprintf("Invariants (%d): %s. These are hard constraints — never violate them.",
-		len(mdFiles), strings.Join(names, ", "))
+	msg := postCompactInvariantSentence(items)
+	if fallbackCount > 0 {
+		if !coreExists {
+			msg += " Invariant statements were unavailable; only titles are listed."
+		} else if refreshCount > 0 {
+			msg += fmt.Sprintf(" %d invariant(s) were not in the compiled core; recompiling governance refreshes them.", refreshCount)
+		}
+	}
+	return msg
 }
 
-func firstLine(b []byte) string {
-	if i := bytes.IndexByte(b, '\n'); i >= 0 {
-		return string(b[:i])
+// Phase B promotes only INV- IDs with an unsuppressed directive to the core;
+// manual directives alone cannot produce a core statement. For non-empty INV-
+// IDs, missing or unloadable sidecars retain the existing refresh notice
+// because directive eligibility is unknown.
+func postCompactInvariantCoreCandidate(parentPath string) bool {
+	id := postCompactFileID(filepath.Base(parentPath))
+	if !strings.HasPrefix(id, "INV-") || len(id) <= len("INV-") {
+		return false
 	}
-	return string(b)
+	sc, err := sidecar.Load(strings.TrimSuffix(parentPath, ".md") + ".edikt.yaml")
+	if err != nil {
+		return true
+	}
+	for _, d := range sc.Directives {
+		if !slices.Contains(sc.SuppressedDirectives, d.Text) {
+			return true
+		}
+	}
+	return false
+}
+
+// Only compiled constraint bullets with an exact active file ID are statements.
+var postCompactInvariantBulletRe = regexp.MustCompile(`^- (.+?) \(ref: (INV-(?:[A-Z0-9]+(?:-[A-Z0-9]+)*)?)\)\.?$`)
+var postCompactFileIDRe = regexp.MustCompile(`^(INV-(?:[A-Z0-9]+(?:-[A-Z0-9]+)*)?)(?:-|$)`)
+
+// Match sidecar.artifactIDFromName: consume whole uppercase/digit segments,
+// stopping before the slug. A lowercase first segment still derives INV-.
+func postCompactFileID(file string) string {
+	base := strings.TrimSuffix(file, ".md")
+	if m := postCompactFileIDRe.FindStringSubmatch(base); m != nil {
+		return m[1]
+	}
+	if strings.HasPrefix(base, "INV-") {
+		return "INV-"
+	}
+	return base
+}
+
+func postCompactInvariantStatements(core []byte, files []string) (statements []string, resolved map[string]bool) {
+	resolved = make(map[string]bool)
+	inConstraints := false
+	for _, line := range strings.Split(string(core), "\n") {
+		line = strings.TrimRight(line, " \t\r")
+		if strings.HasPrefix(line, "## ") {
+			if inConstraints {
+				break
+			}
+			inConstraints = line == "## Non-Negotiable Constraints"
+			continue
+		}
+		if !inConstraints {
+			continue
+		}
+		match := postCompactInvariantBulletRe.FindStringSubmatch(line)
+		if match == nil {
+			continue
+		}
+		statement := strings.TrimRightFunc(strings.TrimSpace(match[1]), func(r rune) bool {
+			return r == '.' || unicode.IsSpace(r)
+		})
+		if statement == "" {
+			continue
+		}
+		for _, file := range files {
+			if postCompactFileID(file) == match[2] {
+				statements = append(statements, statement)
+				resolved[file] = true
+				break
+			}
+		}
+	}
+	return statements, resolved
+}
+
+func postCompactInvariantSentence(items []string) string {
+	if len(items) == 0 {
+		return ""
+	}
+	return fmt.Sprintf("Invariants (%d): %s. These are hard constraints — never violate them.",
+		len(items), strings.Join(items, ", "))
 }
 
 // postCompactContextMessage mirrors the sed/grep "Context Needed:" bullet

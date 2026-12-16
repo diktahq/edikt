@@ -14,7 +14,7 @@ List, install, and manage specialist agent templates.
 
 ## What are specialist agents?
 
-Specialist agents are role-based configurations installed in `.claude/agents/`. Each agent has a defined domain, trigger conditions that tell the model when to delegate to it, and constraints that keep it focused. No agent has a fixed model — the model is assigned per plan phase based on task complexity (see [Model selection](/guides/specialist-agents#model-selection-per-phase-not-per-agent)).
+Specialist agents are role-based configurations installed in `.claude/agents/`. Each agent has a defined domain, trigger conditions that tell the model when to delegate to it, and constraints that keep it focused. Agents inherit the session model unless you select an override (see [Model selection](/guides/specialist-agents#model-selection)).
 
 When the model sees a task that matches an agent's domain, it delegates automatically. You can also invoke any agent directly by name.
 

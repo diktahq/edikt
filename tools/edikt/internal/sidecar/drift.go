@@ -33,7 +33,7 @@ import (
 //
 // Returns the number of anchors that were updated.
 func AutoRepairAnchors(sc *Sidecar, sourceLines []string) int {
-	if sc == nil {
+	if sc == nil || sc.SchemaVersion == SchemaVersionV3 {
 		return 0
 	}
 	repaired := 0
@@ -206,20 +206,10 @@ func canonicalSliceInRange(passage, quote string) (string, bool) {
 	return passage[start:end], true
 }
 
-// QuotePresent reports whether quote occurs anywhere in lines, compared in
-// canonicalSliceInRange's normalised frame (normalizeWS on both sides: every
-// run of whitespace, line breaks included, is one space). It answers "is this
-// passage still in the parent?", not "is it at the lines it records?" — that
-// byte-exact question is verifyOne's, and the two must not be confused.
-//
-// A quote that normalises to nothing is never present: an empty anchor
-// carries no passage, and calling it present would let it vouch for any body.
+// QuotePresent reports whether a normalized quote occurs anywhere in the parent.
+// An empty quote carries no passage and is never present.
 func QuotePresent(quote string, lines []string) bool {
-	nq := normalizeWS(quote)
-	if nq == "" {
-		return false
-	}
-	return strings.Contains(normalizeWS(strings.Join(lines, "\n")), nq)
+	return len(Locate(quote, strings.Join(lines, "\n"))) > 0
 }
 
 // normalizeWS collapses every run of whitespace into a single space and
@@ -228,64 +218,17 @@ func normalizeWS(s string) string {
 	return strings.Join(strings.Fields(s), " ")
 }
 
-// findNormalizedMatches locates every occurrence of the whitespace-
-// normalized quote inside the whitespace-normalized document and maps each
-// occurrence back to its 1-indexed source line span. Deterministic, pure.
+// findNormalizedMatches retains the repair helper's line-only projection.
 func findNormalizedMatches(quote string, sourceLines []string) []anchorMatch {
-	nq := normalizeWS(quote)
-	if nq == "" {
-		return nil
-	}
-	// Build the normalized document with per-line offset spans.
-	var b strings.Builder
-	starts := make([]int, len(sourceLines))
-	ends := make([]int, len(sourceLines))
-	for i, line := range sourceLines {
-		if i > 0 && b.Len() > 0 {
-			b.WriteByte(' ')
-		}
-		starts[i] = b.Len()
-		b.WriteString(normalizeWS(line))
-		ends[i] = b.Len()
-	}
-	doc := b.String()
-
-	lineAt := func(off int) int {
-		for i := range sourceLines {
-			if off >= starts[i] && off < ends[i] {
-				return i + 1
-			}
-		}
-		return 0
-	}
-
 	var matches []anchorMatch
-	for from := 0; ; {
-		idx := strings.Index(doc[from:], nq)
-		if idx < 0 {
-			break
-		}
-		off := from + idx
-		s := lineAt(off)
-		e := lineAt(off + len(nq) - 1)
-		if s > 0 && e >= s {
-			matches = append(matches, anchorMatch{start: s, end: e})
-		}
-		from = off + 1
+	for _, span := range Locate(quote, strings.Join(sourceLines, "\n")) {
+		matches = append(matches, anchorMatch{start: span.LineStart, end: span.LineEnd})
 	}
 	return matches
 }
 
-// IsStale (free-function form) reports whether any directive or prohibition
-// in sc has a SourceExcerpt whose Quote is non-empty but does not appear at
-// LineStart..LineEnd in sourceLines. Used by Phase A to decide whether
-// AutoRepairAnchors fully resolved the drift or LLM dispatch is still
-// needed.
-//
-// This is intentionally a pure function over sourceLines so callers can
-// reuse a single read of the parent .md across both the repair attempt and
-// the post-repair re-check. The method form (*Sidecar).IsStale below reads
-// the parent file from disk and remains the canonical drift gate.
+// IsStale reports whether a rule's quote disappeared from the parent.
+// SourceMissing requires review and does not schedule extraction.
 func IsStale(sc *Sidecar, sourceLines []string) bool {
 	if sc == nil {
 		return false
@@ -293,44 +236,23 @@ func IsStale(sc *Sidecar, sourceLines []string) bool {
 	if sc.MigrationPreserved != nil {
 		return true
 	}
+	body := strings.Join(sourceLines, "\n")
 	for _, d := range sc.Directives {
-		if stale, _ := AnyAnchorStale(d, sourceLines); stale {
+		if RuleState(d, body) == Stale {
 			return true
 		}
 	}
 	for _, p := range sc.Prohibitions {
-		for _, se := range p.Anchors() {
-			if excerptStale(se, sourceLines) {
-				return true
-			}
+		if RuleState(p, body) == Stale {
+			return true
 		}
 	}
 	return false
 }
 
-// excerptStale reports whether the quote at LineStart..LineEnd is missing
-// from sourceLines. Empty quote → never stale (no anchor to drift against).
-// Exact containment is checked first; a whitespace-normalized comparison is
-// the fallback, so a quote that differs from the prose only in collapsed
-// whitespace (joined wrapped lines, stripped indentation) does not count
-// as drift — semantic changes to the prose still do.
-// excerptStale is THE anchor judgement for staleness, and it is the same
-// procedure VerifyAnchors runs for doctor and the post-extraction gate:
-// verifyOne, byte-exact at the recorded lines (ADR-056). It used to fall
-// back to a whitespace-normalised match, so compile called a reconstructed
-// quote fresh while doctor called it stale — two answers to one question
-// (D46 (b), bok 2026-09-02: ADR-060/061). A quote that is not a byte slice
-// of the file is stale from the moment it is written; the extractor is told
-// so, and a re-extraction that copies the bytes is the remedy.
-//
-// An empty quote is not drift (it is what the fallback excerpt carries) and
-// is judged by isDefaultFallbackExcerpt, not here.
+// Empty anchors remain unmeasured, as with the legacy fallback.
 func excerptStale(se SourceExcerpt, sourceLines []string) bool {
-	if strings.TrimSpace(se.Quote) == "" {
-		return false
-	}
-	_, faulted := verifyOne("", 0, 0, se, sourceLines)
-	return faulted
+	return strings.TrimSpace(se.Quote) != "" && len(Locate(se.Quote, strings.Join(sourceLines, "\n"))) == 0
 }
 
 func absInt(n int) int {
@@ -340,61 +262,28 @@ func absInt(n int) int {
 	return n
 }
 
-// IsStale reports whether the sidecar's recorded directive quotes still
-// match the live parent .md prose,'s drift contract:
-// the sidecar is stale if any directive's source_excerpt.quote no longer
-// appears at line_start..line_end in the parent body.
-//
-// projectRoot is used to resolve sidecar.path when it is relative.
-// reason is empty when not stale; populated with the first violation found
-// when stale (the dispatcher uses it for log lines, not control flow).
-//
-// Two-phase upgrade path: when MigrationPreserved is non-nil, the sidecar
-// is a freshly-migrated skeleton awaiting its first canonical extraction.
-// Always stale — compile's Phase A MUST dispatch the sidecar-extractor so
-// the legacy directives in MigrationPreserved get re-anchored into the
-// canonical directives field with real source_excerpts. Phase B then
-// strips MigrationPreserved.
-func (s *Sidecar) IsStale(projectRoot string) (stale bool, reason string, err error) {
+// IsStale reads the parent and reports the first stale rule.
+func (s *Sidecar) IsStale(projectRoot string) (bool, string, error) {
 	if s.MigrationPreserved != nil {
 		return true, "migration-preserved baseline awaiting first canonical extraction", nil
 	}
-
-	parentPath := s.Path
-	if !filepath.IsAbs(parentPath) {
-		parentPath = filepath.Join(projectRoot, s.Path)
+	path := s.Path
+	if !filepath.IsAbs(path) {
+		path = filepath.Join(projectRoot, path)
 	}
-	data, err := os.ReadFile(parentPath)
+	raw, err := os.ReadFile(path)
 	if err != nil {
-		return false, "", fmt.Errorf("read parent %s: %w", parentPath, err)
+		return false, "", fmt.Errorf("read parent %s: %w", path, err)
 	}
-	lines := strings.Split(string(data), "\n")
-
+	lines := strings.Split(string(raw), "\n")
 	for i, d := range s.Directives {
-		// Phase 5 → Phase 8 carry-over: when migrate's findDirectiveSource
-		// failed to anchor the legacy sentinel directive text against
-		// differently-phrased prose in the parent .md, applyArtifact wrote
-		// a default-fallback excerpt with line_start=line_end=1 and
-		// quote=directive_text. Treat that pattern as "no source anchor
-		// available" rather than "stale" — there's no anchor to drift
-		// against, so drift detection is undefined. Phase 9's golden corpus
-		// expansion provides full anchor coverage; this is a transitional
-		// weakening for the v0.6.0 mechanical-migration carry-over.
-		if isDefaultFallbackExcerpt(d) {
-			continue
+		if stale, ai := AnyAnchorStale(d, lines); stale {
+			return true, fmt.Sprintf("directive[%d].anchor[%d]: quote not found in parent", i, ai), nil
 		}
-		// Report the OFFENDING anchor's index and range, not the directive's
-		// first anchor: with 1..N anchors, naming the wrong span sends the
-		// reader to prose that is perfectly fine.
-		for ai, se := range d.Anchors() {
-			if se.LineStart > len(lines) || se.LineEnd > len(lines) {
-				return true, fmt.Sprintf("directive[%d].anchor[%d]: lines %d-%d outside body length %d",
-					i, ai, se.LineStart, se.LineEnd, len(lines)), nil
-			}
-			if excerptStale(se, lines) {
-				return true, fmt.Sprintf("directive[%d].anchor[%d]: quote not found at lines %d-%d",
-					i, ai, se.LineStart, se.LineEnd), nil
-			}
+	}
+	for i, p := range s.Prohibitions {
+		if stale, ai := AnyAnchorStale(Directive{Text: p.Text, Carried: p.Carried, SourceExcerpts: p.Anchors()}, lines); stale {
+			return true, fmt.Sprintf("prohibition[%d].anchor[%d]: quote not found in parent", i, ai), nil
 		}
 	}
 	return false, "", nil
@@ -458,7 +347,7 @@ func excerptIsFallback(se SourceExcerpt, text string) bool {
 // Returns (false, -1) when the directive has no anchors: that is UNMEASURED,
 // and callers must not read it as "not stale" (INV-013).  edikt-guard:allow
 func AnyAnchorStale(d Directive, sourceLines []string) (bool, int) {
-	if isDefaultFallbackExcerpt(d) {
+	if RuleState(d, strings.Join(sourceLines, "\n")) != Stale {
 		return false, -1
 	}
 	for i, se := range d.Anchors() {

@@ -83,6 +83,8 @@ patterns=(
     'exec\.LookPath\("claude"\)'
     'exec\.LookPath[^)]*claude'
     '"claude"'
+    'exec\.Command[^)]*"codex"'
+    'exec\.LookPath[^)]*codex'
 )
 
 violations=0

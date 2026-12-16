@@ -225,7 +225,7 @@ func TestStopHookStaleSidecars(t *testing.T) {
 		if !inSync {
 			sidecarQuote = "A sentence that no longer appears anywhere in the prose."
 		}
-		parentBody := "# ADR-001\n\n## Decision\n\n" + prose + "\n"
+		parentBody := "# ADR-001\n\n**Status:** Accepted\n\n## Decision\n\n" + prose + "\n"
 		parentPath := filepath.Join(root, "docs", "architecture", "decisions", "ADR-001-demo.md")
 		writeTestFile(t, parentPath, parentBody)
 
@@ -236,8 +236,8 @@ func TestStopHookStaleSidecars(t *testing.T) {
 			Directives: []sidecar.Directive{{
 				Text: "The thing MUST happen. (ref: ADR-001)",
 				SourceExcerpt: sidecar.SourceExcerpt{
-					LineStart: 5,
-					LineEnd:   5,
+					LineStart: 7,
+					LineEnd:   7,
 					Quote:     sidecarQuote,
 				},
 			}},

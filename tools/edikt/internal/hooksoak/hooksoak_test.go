@@ -402,3 +402,16 @@ func containsSubstring(list []string, substr string) bool {
 	}
 	return false
 }
+
+func TestGroupHooksExcludesCommandRows(t *testing.T) {
+	f := fakeRegistry(t)
+	before, err := GroupHooks(f, 1)
+	if err != nil {
+		t.Fatal(err)
+	}
+	f.Hooks = append(f.Hooks, hook.Row{Name: "command-only", Command: "fixed command", Class: hook.ClassInjector, Status: hook.StatusMigrated})
+	after, err := GroupHooks(f, 1)
+	if err != nil || !reflect.DeepEqual(before, after) {
+		t.Fatalf("command row changed legacy soak: %v %v", after, err)
+	}
+}

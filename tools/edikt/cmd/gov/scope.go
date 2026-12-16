@@ -104,8 +104,9 @@ remove.`,
 			// `directives_in_scope`, a count of distinct ids. Adding text here
 			// would mean duplicating every directive body into a second file
 			// that nothing delivers — the drift risk ADR-079 removed.
+			match := hookmatch.NewGoverningMatcher(root)
 			rep := BuildReviewUnits(files, func(p string) ([]Directive, error) {
-				res := hookmatch.MatchGoverning(root, p)
+				res := match(p)
 				switch res.Outcome {
 				case hookmatch.OutcomeIndexMissing, hookmatch.OutcomeIndexCorrupt:
 					return nil, fmt.Errorf("%s: %s", res.Outcome, res.Detail)

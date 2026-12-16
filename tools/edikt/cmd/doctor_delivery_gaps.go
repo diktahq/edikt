@@ -34,6 +34,7 @@ import (
 	"time"
 
 	"github.com/diktahq/edikt/tools/edikt/internal/govrun"
+	"github.com/diktahq/edikt/tools/edikt/internal/migrate"
 	"github.com/diktahq/edikt/tools/edikt/internal/parse"
 )
 
@@ -89,11 +90,15 @@ func runDeliveryGapsCheck(projectRoot string, w io.Writer) (errs, warns int, ran
 	var gaps []deliveryGap
 	gaps = append(gaps, emptyDeliverySurface(projectRoot)...)
 	gaps = append(gaps, standingProposalQueue(projectRoot)...)
-	gaps = append(gaps, artifactsWithoutSidecar(projectRoot, cfg)...)
+	missing, skipped := artifactsWithoutSidecar(projectRoot, cfg)
+	gaps = append(gaps, missing...)
 	gaps = append(gaps, invariantsExcludedByStatus(projectRoot, cfg)...)
 	gaps = append(gaps, strandedProposals(projectRoot, cfg)...)
 
 	fmt.Fprintln(w, "  ── Delivery Gaps ──────────────────────────────")
+	for _, s := range skipped {
+		fmt.Fprintf(w, "    skipped: %s\n", s)
+	}
 	if len(gaps) == 0 {
 		fmt.Fprintln(w, "    ok   compiled surface delivers what it declares")
 		return 0, 0, true
@@ -359,13 +364,14 @@ func standingProposalQueue(root string) []deliveryGap {
 
 // artifactsWithoutSidecar — an artifact that compiles to nothing.
 //
-// Only artifacts the status filter INCLUDES are reported. A superseded,
+// Only artifacts the status filter INCLUDES are considered. A superseded,
 // deprecated or proposed artifact legitimately has no sidecar, and reporting
-// those would bury the real finding in eleven false ones — which is exactly the
-// ratio in edikt's own corpus, where twelve artifacts lack a sidecar and only
-// ONE of them is accepted.
-func artifactsWithoutSidecar(root string, cfg govrun.Config) []deliveryGap {
+// those would bury the real finding in false ones. A recorded skip uses the
+// same predicate as Sidecar Health, but remains visible: the accepted artifact
+// still governs nothing, even when the missing sidecar is deliberate.
+func artifactsWithoutSidecar(root string, cfg govrun.Config) ([]deliveryGap, []string) {
 	var missing []string
+	var skipped []string
 	for _, d := range govDirs(cfg) {
 		abs := filepath.Join(root, d)
 		ents, err := os.ReadDir(abs)
@@ -383,12 +389,17 @@ func artifactsWithoutSidecar(root string, cfg govrun.Config) []deliveryGap {
 				continue
 			}
 			if _, err := os.Stat(strings.TrimSuffix(p, ".md") + ".edikt.yaml"); os.IsNotExist(err) {
+				if skip, why := migrate.IsSkipListed(p); skip {
+					skipped = append(skipped, fmt.Sprintf("%s — accepted, has no sidecar; skipped by recorded marker (%s); governs nothing", filepath.Join(d, n), why))
+					continue
+				}
 				missing = append(missing, filepath.Join(d, n))
 			}
 		}
 	}
+	sort.Strings(skipped)
 	if len(missing) == 0 {
-		return nil
+		return nil, skipped
 	}
 	sort.Strings(missing)
 	return []deliveryGap{{
@@ -400,7 +411,7 @@ func artifactsWithoutSidecar(root string, cfg govrun.Config) []deliveryGap {
 		// The remedy runs the installed extraction contract; say what state
 		// it is in (nothing when validated).
 		RemedyContract: missingSidecarContractLine(root),
-	}}
+	}}, skipped
 }
 
 // compileRemedyFor names the compile command for each KIND present in the

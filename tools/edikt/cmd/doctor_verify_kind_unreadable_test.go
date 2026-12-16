@@ -125,3 +125,22 @@ func TestVerifyKindCoverage_NoSidecarsStaysSilent(t *testing.T) {
 		t.Errorf("check spoke up on a project with no sidecars:\n%s", buf.String())
 	}
 }
+
+func TestVerifyKindCoverageGroupsMissingApprovalsBySidecar(t *testing.T) {
+	root := stageCoverageCorpus(t, 1, 0)
+	p := filepath.Join(root, "docs", "architecture", "decisions", "ADR-100-x.edikt.yaml")
+	src, err := os.ReadFile(p)
+	if err != nil {
+		t.Fatal(err)
+	}
+	body := strings.ReplaceAll(string(src), "structural", "behavioral")
+	body += strings.ReplaceAll(body[strings.Index(body, "  - text:"):], "A rule", "Another rule")
+	if err := os.WriteFile(p, []byte(body), 0600); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	warns, ran := runVerifyKindCoverageCheck(root, &out)
+	if !ran || warns != 2 || strings.Count(out.String(), "WARN:") != 1 || !strings.Contains(out.String(), "ADR-100-x#directive[0]") || !strings.Contains(out.String(), "ADR-100-x#directive[1]") {
+		t.Fatalf("want two references on one warning line, got %d: %s", warns, out.String())
+	}
+}

@@ -145,8 +145,6 @@ var (
 	// also matches before a single trailing newline and Go's does not.
 	phaseEndReportPathRe  = regexp.MustCompile(`\A[A-Za-z0-9._/-]{1,256}\z`)
 	phaseEndStatusTokenRe = regexp.MustCompile(`\A[A-Za-z][A-Za-z0-9_-]{0,23}\z`)
-	// The evaluator-model lookup: `grep -E '^\s*model:'` within `grep -A10 '^evaluator:'`.
-	phaseEndModelRe = regexp.MustCompile(`^\s*model:`)
 )
 
 // phaseEndCleanStatuses is the renderer's `_CLEAN_STATUSES` set. A post-flight
@@ -200,8 +198,20 @@ type phaseEndRun struct {
 	runDir string
 }
 
-// phaseEndDetector dispatches to the requested step.
+// phaseEndDetector withholds only the terminal reply in unattended mode.
+// Renderers also feed the L1 post-flight gate and the cross-step state, so
+// silencing them earlier would change decisions and recorded artifacts.
 func phaseEndDetector(inv *Invocation) Result {
+	res := phaseEndDetectStep(inv)
+	if os.Getenv("EDIKT_UNATTENDED") == "1" && res.ExitCode == 0 && !res.Response.IsZero() {
+		return phaseEndContinue()
+	}
+	return res
+}
+
+// phaseEndDetectStep dispatches to the requested step. Exit 10 carries a
+// caller-facing state path, not model-facing text, and must remain intact.
+func phaseEndDetectStep(inv *Invocation) Result {
 	step := 1
 	if inv.Step != nil && inv.Step.Step > 0 {
 		step = inv.Step.Step
@@ -493,14 +503,11 @@ func phaseEndAfterRebuild(r *phaseEndRun) Result {
 
 	// ── the evaluator model, allowlisted before it reaches argv ─────────
 	model := phaseEndConfiguredModel(r.state.Root)
-	if model == "" {
-		model = adapter.EvaluatorModelDefault
-	}
-	if !adapter.EvaluatorModelAllowed(model) {
+	if model != "" && !adapter.EvaluatorModelAllowed(model) {
 		r.state.Emit += phaseEndSystemMessage(
 			"edikt: evaluator.model " + pythonRepr(model) +
-				" is not in the allowlist (opus/sonnet/haiku and full model IDs). Falling back to sonnet.")
-		model = adapter.EvaluatorModelDefault
+				" is not in the allowlist (opus/sonnet/haiku and full model IDs). Using the host default.")
+		model = ""
 	}
 
 	r.state.EvalTS = phaseEndTimestamp()

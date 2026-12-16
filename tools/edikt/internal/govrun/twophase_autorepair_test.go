@@ -12,17 +12,14 @@ import (
 	"github.com/diktahq/edikt/tools/edikt/model"
 )
 
-// #9 (c4-a/b/c/e), #7 (c3-e). `gov compile --check` / `--dry-run` rewrote
-// sidecars: autorepair ran under CheckOnly and phasea wrote the result itself,
-// re-marshalled (header dropped, signals re-sorted), and the run then printed
-// `0 stale` — the drift it had just repaired on disk was invisible to the
-// check that was asked to measure it. The rules these tests hold:
+// #9 (c4-a/b/c/e), #7 (c3-e), updated for SPEC-027 Phase 1a: a quote
+// uniquely located in the parent is current even when its recorded range
+// moved. The rules these tests hold:
 //
 //   - under CheckOnly, nothing on disk moves (bytes, header, mtime);
-//   - repairable drift is STALE: counted once, printed `stale:`, exit non-zero,
-//     and listed separately as mechanically repairable;
-//   - a full compile persists the repair through the guarded writer, keeping
-//     the header, and the repaired sidecar is what Phase B compiles.
+//   - moved quotes need no repair, count as current and retain recorded ranges;
+//   - a deleted quote is stale, counted once and reported as the residual;
+//   - a full compile keeps current sidecars byte-identical, including headers.
 
 const autorepairHeader = "# yaml-language-server: $schema=../../../.edikt/schemas/gov-sidecar.v2.schema.json"
 
@@ -144,7 +141,7 @@ func assertUntouched(t *testing.T, paths map[string]string, before map[string]fi
 	for id, p := range paths {
 		b, _ := os.ReadFile(p)
 		if !bytes.Equal(b, before[id].bytes) {
-			t.Errorf("%s: --check modified the sidecar:\n--- before\n%s--- after\n%s", id, before[id].bytes, b)
+			t.Errorf("%s: run modified the sidecar:\n--- before\n%s--- after\n%s", id, before[id].bytes, b)
 		}
 		if !strings.HasPrefix(string(b), autorepairHeader+"\n") {
 			t.Errorf("%s: the schema header is gone", id)
@@ -154,7 +151,7 @@ func assertUntouched(t *testing.T, paths map[string]string, before map[string]fi
 			t.Fatal(err)
 		}
 		if !st.ModTime().Equal(before[id].mtime) {
-			t.Errorf("%s: --check touched the mtime (%v -> %v)", id, before[id].mtime, st.ModTime())
+			t.Errorf("%s: run touched the mtime (%v -> %v)", id, before[id].mtime, st.ModTime())
 		}
 	}
 }
@@ -175,41 +172,43 @@ func TestRunTwoPhase_CheckOnlyNeverPersistsAutorepair(t *testing.T) {
 	before := snapshot(t, fx.sidecars)
 
 	var errBuf, outBuf bytes.Buffer
+	// Establish rendered surfaces so the check can pass every gate, rather
+	// than failing for missing output unrelated to anchor currency.
+	if _, err := RunTwoPhase(TwoPhaseOptions{ProjectRoot: fx.root, NoWait: true, Stderr: &errBuf, Stdout: &outBuf, OnLoss: "accept"}, model.RealClock{}); err != nil {
+		t.Fatalf("prepare rendered surfaces: %v\n%s%s", err, outBuf.String(), errBuf.String())
+	}
+	assertUntouched(t, fx.sidecars, before)
+	errBuf.Reset()
+	outBuf.Reset()
 	res, err := RunTwoPhase(TwoPhaseOptions{ProjectRoot: fx.root, CheckOnly: true, NoWait: true, Stderr: &errBuf, Stdout: &outBuf}, model.RealClock{})
 	combined := outBuf.String() + errBuf.String()
 
 	assertUntouched(t, fx.sidecars, before)
-	if err == nil {
-		t.Fatalf("--check over repairable drift must fail; it passed:\n%s", combined)
+	if err != nil {
+		t.Fatalf("--check over uniquely located quotes must pass: %v\n%s", err, combined)
 	}
 	if res == nil {
 		t.Fatalf("no result: %v", err)
 	}
-	for _, id := range []string{"ADR-090", "INV-090"} {
-		if n := countOf(res.StaleSidecars, id); n != 1 {
-			t.Errorf("%s must appear exactly once in StaleSidecars, got %d: %v", id, n, res.StaleSidecars)
-		}
-		if n := countOf(res.RepairableSidecars, id); n != 1 {
-			t.Errorf("%s must appear exactly once in RepairableSidecars, got %d: %v", id, n, res.RepairableSidecars)
-		}
-		if !regexpStaleLine(combined, id) {
-			t.Errorf("no `stale: %s` line for the review commands' grep:\n%s", id, combined)
-		}
+	if len(res.StaleSidecars) != 0 || len(res.RepairableSidecars) != 0 {
+		t.Errorf("located quotes classified stale/repairable: %v / %v", res.StaleSidecars, res.RepairableSidecars)
 	}
-	if !strings.Contains(combined, "error: 2 sidecar(s) stale — 2 mechanically repairable (run edikt gov compile), 0 need extraction (run /edikt:gov:compile in Claude Code)") {
-		t.Errorf("the refusal must split repairable from extraction-needing drift:\n%s", combined)
+	if strings.Contains(combined, "stale:") || strings.Contains(combined, "autorepair:") {
+		t.Errorf("located quotes requested repair or extraction:\n%s", combined)
 	}
-	if strings.Contains(combined, "0 stale") {
-		t.Errorf("a --check that found drift must never report 0 stale:\n%s", combined)
+	if !strings.Contains(combined, "anchor drift: 0 stale (2 sidecar(s))") {
+		t.Errorf("located quotes must report zero stale:\n%s", combined)
 	}
-	// Nothing on disk changed, and nothing in memory leaked to the caller's
-	// pairs either: a fresh load still sees the drift.
+	// A fresh load is current while retaining the historical line range.
 	sc, lerr := sidecar.Load(fx.sidecars["ADR-090"])
 	if lerr != nil {
 		t.Fatal(lerr)
 	}
-	if stale, _, _ := sc.IsStale(fx.root); !stale {
-		t.Error("the on-disk sidecar must still be stale after --check")
+	if stale, reason, err := sc.IsStale(fx.root); err != nil || stale {
+		t.Errorf("located on-disk quote is stale: %v %s %v", stale, reason, err)
+	}
+	if a := sc.Directives[0].Anchors()[0]; a.LineStart != 9 || a.LineEnd != 9 {
+		t.Errorf("check rewrote historical range: %+v", a)
 	}
 }
 
@@ -233,18 +232,18 @@ func TestRunTwoPhase_CheckOnlyStillStaleNotDoubleCounted(t *testing.T) {
 	if err == nil || res == nil {
 		t.Fatalf("--check over stale sidecars must fail with a result; err=%v\n%s", err, errBuf.String())
 	}
-	for _, id := range []string{"ADR-090", "ADR-091", "INV-090"} {
-		if n := countOf(res.StaleSidecars, id); n != 1 {
-			t.Errorf("%s must be counted exactly once as stale, got %d: %v", id, n, res.StaleSidecars)
+	if len(res.StaleSidecars) != 1 || countOf(res.StaleSidecars, "ADR-091") != 1 {
+		t.Errorf("only the deleted quote is stale, exactly once: %v", res.StaleSidecars)
+	}
+	for _, id := range []string{"ADR-090", "INV-090"} {
+		if regexpStaleLine(errBuf.String(), id) {
+			t.Errorf("located quote %s reported stale:\n%s", id, errBuf.String())
 		}
 	}
-	if n := countOf(res.RepairableSidecars, "ADR-091"); n != 0 {
-		t.Errorf("a partially repairable sidecar is not mechanically repairable: %v", res.RepairableSidecars)
+	if len(res.RepairableSidecars) != 0 {
+		t.Errorf("deleted quotes need extraction; located quotes need no repair: %v", res.RepairableSidecars)
 	}
-	if len(res.RepairableSidecars) != 2 {
-		t.Errorf("RepairableSidecars = %v, want ADR-090 and INV-090", res.RepairableSidecars)
-	}
-	if !strings.Contains(errBuf.String(), "error: 3 sidecar(s) stale — 2 mechanically repairable (run edikt gov compile), 1 need extraction (run /edikt:gov:compile in Claude Code)") {
+	if !strings.Contains(errBuf.String(), "error: 1 sidecar(s) stale — 0 mechanically repairable (run edikt gov compile), 1 need extraction (run /edikt:gov:compile in Claude Code)") {
 		t.Errorf("the refusal must count the split exactly:\n%s", errBuf.String())
 	}
 }
@@ -252,27 +251,40 @@ func TestRunTwoPhase_CheckOnlyStillStaleNotDoubleCounted(t *testing.T) {
 func TestRunTwoPhase_PartialRepairReportsResidualAnchor(t *testing.T) {
 	t.Setenv("EDIKT_HEADLESS", "1")
 	fx := writeDriftFixture(t, "ADR-091")
+	before := snapshot(t, fx.sidecars)
 	var errBuf bytes.Buffer
-	_, _ = RunTwoPhase(TwoPhaseOptions{ProjectRoot: fx.root, CheckOnly: true, NoWait: true, Stderr: &errBuf, Stdout: &errBuf}, model.RealClock{})
+	res, err := RunTwoPhase(TwoPhaseOptions{ProjectRoot: fx.root, CheckOnly: true, NoWait: true, Stderr: &errBuf, Stdout: &errBuf}, model.RealClock{})
+	assertUntouched(t, fx.sidecars, before)
+	if err == nil || res == nil {
+		t.Fatalf("deleted quote must fail the check with a result: %v\n%s", err, errBuf.String())
+	}
 	out := errBuf.String()
-	// directive[0] was repairable; what is still stale after the repair is
-	// directive[1]. Naming directive[0] sends the reader to prose that the
-	// repair has already accounted for.
-	if !strings.Contains(out, "stale: ADR-091 — directive[1].anchor[0]: quote not found at lines 10-10") {
+	// directive[0] is current by location; directive[1] was deleted. The
+	// residual diagnostic must name the missing quote, independent of ranges.
+	if !strings.Contains(out, "stale: ADR-091 — directive[1].anchor[0]: quote not found in parent") {
 		t.Errorf("a partial repair must report the RESIDUAL anchor:\n%s", out)
 	}
 	if strings.Contains(out, "stale: ADR-091 — directive[0]") {
-		t.Errorf("the repaired anchor was reported as the reason:\n%s", out)
+		t.Errorf("the located anchor was reported as the reason:\n%s", out)
 	}
 }
 
 func TestRunTwoPhase_FullCompileAppliesAutorepairKeepingHeader(t *testing.T) {
 	t.Setenv("EDIKT_HEADLESS", "")
 	fx := writeDriftFixture(t)
+	before := snapshot(t, fx.sidecars)
 
 	var errBuf, outBuf bytes.Buffer
-	if _, err := RunTwoPhase(TwoPhaseOptions{ProjectRoot: fx.root, NoWait: true, Stderr: &errBuf, Stdout: &outBuf, OnLoss: "accept"}, model.RealClock{}); err != nil {
-		t.Fatalf("full compile over repairable drift must succeed: %v\n%s%s", err, outBuf.String(), errBuf.String())
+	res, err := RunTwoPhase(TwoPhaseOptions{ProjectRoot: fx.root, NoWait: true, Stderr: &errBuf, Stdout: &outBuf, OnLoss: "accept"}, model.RealClock{})
+	if err != nil {
+		t.Fatalf("full compile over located quotes must succeed: %v\n%s%s", err, outBuf.String(), errBuf.String())
+	}
+	assertUntouched(t, fx.sidecars, before)
+	if res == nil || len(res.StaleSidecars) != 0 || len(res.RepairableSidecars) != 0 {
+		t.Fatalf("located quotes must compile without repair or extraction: %+v", res)
+	}
+	if strings.Contains(errBuf.String(), "autorepair:") {
+		t.Errorf("located quotes triggered autorepair:\n%s", errBuf.String())
 	}
 	for id, p := range fx.sidecars {
 		b, _ := os.ReadFile(p)
@@ -283,20 +295,18 @@ func TestRunTwoPhase_FullCompileAppliesAutorepairKeepingHeader(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", id, err)
 		}
-		if a := sc.Directives[0].SourceExcerpts[0]; a.LineStart != 11 || a.LineEnd != 11 {
-			t.Errorf("%s: repair not persisted, anchor at %d-%d", id, a.LineStart, a.LineEnd)
+		if a := sc.Directives[0].SourceExcerpts[0]; a.LineStart != 9 || a.LineEnd != 9 {
+			t.Errorf("%s: historical range changed, anchor at %d-%d", id, a.LineStart, a.LineEnd)
 		}
 	}
-	// THE VALUE-COPY TRAP. A repair applied to a copy of the pair would be
-	// written to disk while Phase B compiled the drifted sidecar. A --check
-	// right after the compile compares the rendered tree against a fresh
-	// render of the on-disk sidecars, so it passes only if Phase B compiled
-	// what was persisted.
+	// Phase B must compile the current on-disk sidecars as they stand. A
+	// subsequent check compares their render to the surfaces just produced.
 	errBuf.Reset()
 	outBuf.Reset()
 	if _, err := RunTwoPhase(TwoPhaseOptions{ProjectRoot: fx.root, CheckOnly: true, NoWait: true, Stderr: &errBuf, Stdout: &outBuf}, model.RealClock{}); err != nil {
-		t.Fatalf("--check after the repairing compile must be clean: %v\n%s%s", err, outBuf.String(), errBuf.String())
+		t.Fatalf("--check after the located compile must be clean: %v\n%s%s", err, outBuf.String(), errBuf.String())
 	}
+	assertUntouched(t, fx.sidecars, before)
 	if !strings.Contains(errBuf.String(), "anchor drift: 0 stale (2 sidecar(s))") {
 		t.Errorf("the clean check must report the computed count:\n%s", errBuf.String())
 	}

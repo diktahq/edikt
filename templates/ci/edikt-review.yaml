@@ -1,0 +1,54 @@
+# Opt in by copying this file into .github/workflows/ after reviewing the pins.
+name: Governance review
+on:
+  pull_request:
+permissions:
+  contents: read
+jobs:
+  review:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - name: Set review install directory
+        run: echo "EDIKT_HOME=$RUNNER_TEMP/edikt-review" >> "$GITHUB_ENV"
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - name: Select the pull request base
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        shell: bash
+        run: |
+          [[ "$BASE_REF" =~ ^[A-Za-z0-9._/-]+$ ]] && git check-ref-format "refs/heads/$BASE_REF" || exit 1
+          git remote set-head origin "$BASE_REF"
+      - name: Install the project's pinned edikt
+        env:
+          BASE_REF: ${{ github.base_ref }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          [[ "$BASE_REF" =~ ^[A-Za-z0-9._/-]+$ ]] && git check-ref-format "refs/heads/$BASE_REF" || exit 1
+          version=$(git show "origin/$BASE_REF:.edikt/config.yaml" | sed -nE 's/^edikt_version:[[:space:]]*([0-9]+\.[0-9]+\.[0-9]+)[[:space:]]*$/\1/p; s/^edikt_version:[[:space:]]*"([0-9]+\.[0-9]+\.[0-9]+)"[[:space:]]*$/\1/p')
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]] || { echo 'invalid edikt_version' >&2; exit 1; }
+          curl -fsSL "https://github.com/diktahq/edikt/releases/download/v${version}/install.sh" -o "$RUNNER_TEMP/install-edikt.sh"
+          bash "$RUNNER_TEMP/install-edikt.sh" --global --ref "v${version}"
+          echo "$EDIKT_HOME/bin" >> "$GITHUB_PATH"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22.14.0'
+      - name: Install pinned reviewer host
+        run: npm install --global @anthropic-ai/claude-code@2.1.309
+      - name: Review
+        env:
+          EDIKT_SKIP_VERSION_GATE: '1' # The installed version is pinned by the base, not the PR config.
+          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+        shell: bash
+        run: |
+          set +e
+          EDIKT_REVIEW_AGENT_PATH="$EDIKT_HOME/current/templates/agents/edikt-reviewer.md" \
+            bash "$EDIKT_HOME/current/templates/hooks/"review-launch.sh --host claude --trigger pre-pr
+          rc=$?
+          case "$rc" in
+            0|23|24) exit 0 ;;
+            *) exit "$rc" ;;
+          esac

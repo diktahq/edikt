@@ -1,5 +1,54 @@
 # edikt changelog
 
+## v1.0.0
+
+### Upgrading from 0.9.1
+
+Update the binary before running the new commands. Use the 1.0.0 installer
+or upgrade the Homebrew launcher, then install and activate the 1.0.0 payload.
+Check `edikt version --binary` and `edikt version` before starting a fresh
+Claude Code session. Back up your work and run `/edikt:upgrade` in each project.
+If directed to `/edikt:migrate`, complete it and run `/edikt:upgrade` again.
+
+### What changed
+
+- New projects leave model selection to the active harness. Agents inherit the session model and headless evaluation uses the host default. Explicit overrides still apply. Codex users are never asked to select a Claude model.
+- The v1 installer and launcher accept a manifest signed by either the primary or recovery hardware key. Authenticate both public key fingerprints independently before bootstrapping. Older 0.x releases retain Cosign verification.
+- Upgrade checks for an older launcher with `edikt version --check`. Doctor and init read the active version from the versioned installation.
+- Optional agents you turn down are recorded in `agents.declined`. A declined agent no longer looks like a customized file.
+- Project upgrade installs a missing rule pack declared in `rules:` and respects project overrides.
+- Commands avoid positional tokens that Claude Code could replace with arguments before executing a shell snippet.
+
+- Rules could change identity after extraction. Schema 3 gives automatic rules stable `.R<n>` ids and human-added rules separate `.M<n>` ids. (`52e0b4c7`, `fffff59c`, `scripts/loop/briefs/spec027-2-the-merge-in-phasea-restore.md`)
+- Governance reviews now tie findings to the original records at the diff base. The binary derives each finding's force and rejects missing or invalid verdicts. Use `/edikt:review` for an explicit review; the CI template is opt-in. (`9f6545da`, `8e787775`, `scripts/loop/briefs/spec028-3-entry-points.md`)
+- Agents that read `AGENTS.md` get a generated governance block when Codex is enabled. It addresses any agent and points to the topic rules and skills. Codex also gets authoring and review skills under `.agents/skills/`. (`7b467111`, `fdbbea6d`, `8eb03398`, `e267091f`, `5310553f`)
+- Interactive Codex hooks are an explicit opt-in. They add session visibility and a guard for protected managed regions. Doctor reports `OFF`, `UNVERIFIED`, `DEGRADED` or `ENFORCED` from its checks and journal evidence. (`9bfff673`, `cf6eb6cc`, `6cef01fd`, `85bc534f`, `scripts/loop/briefs/spec031-9-doctor-states.md`)
+- Always-loaded instructions are shorter. The CLAUDE.md block keeps the instructions that change how the agent works. Rejected-option rules return to their topics; retired-record pointers move to a scoped `retired.md`. (`1d03feab`, `8f622106`, `scripts/loop/briefs/retired-register-out-of-core.md`)
+- The v14 extractor captures more than the sidecars it replaces, not everything, short documents lose the most. On five tuning documents, three runs covered 184, 184 and 179 of 233 obligations, against 164 for the previous sidecars. On five unseen documents, one extraction per document covered 129 of 202 obligations, against 118. These counts come from model judges; labels were not all spot-checked. (`docs/internal/reviews/raw/2026-11-14-v14-benchmark/README.md`, `docs/internal/reviews/raw/2026-11-15-v14-holdout/README.md`)
+- Compaction could lose the project's invariant instructions or resolve the wrong root. The hook now re-delivers invariant statements and resolves the project root without using the global config. Stop notices arrive with the next prompt instead of forcing the agent to continue. (`99bb2ffa`, `0fae59a2`, `0ffe0738`)
+- Worktree hooks could refuse isolated worktrees or silently share the current checkout. The broken WorktreeCreate and WorktreeRemove hooks are removed; upgrade removes their stale registrations. (`a347298d`)
+- Upgrade now checks maintenance work even when the project is already pinned to the installed version. A run with nothing to change asks no confirmation. Failed probes and copies are reported as failures, and stale-plan cleanup keeps the last sidecar copy. (`397f1177`, `434b3349`, `7a8491a5`, `932d5ecb`)
+- Init and upgrade handle a symlinked CLAUDE.md. They also handle CLAUDE.md and AGENTS.md resolving to the same file. (`5097afa7`, `182247e4`)
+- `gov check-rules` reports wording problems with rule, record and finding counts. `gov reextract` can replace a rule's wording under its existing id. (`c23bd836`, `scripts/loop/briefs/spec027-4-the-one-time-check-report-and-retranslate-mode.md`)
+- Doctor names path globs that match no file, records that reach no surface, missing rule sources and duplicate rule ids. A verification run that executes no tests reports unmeasured. (`34a68e6d`, `4c612d48`, `39155649`)
+
+### What to do on upgrade
+
+- Update the installed edikt binary first, then run `/edikt:upgrade` in each project. Older binaries without `migrate to-v3` are now reported as missing that capability. (`84d3c841`, `scripts/loop/briefs/upgrade-older-project-path.md`)
+- Follow `/edikt:migrate` if upgrade finds artifacts that need lifting or conversion. Once none remain, upgrade applies `migrate to-v3`. This migration adds ids without a model call and preserves existing text and approvals. Review named source-matching cases; `--dry-run` previews the report without writing. (`398e28e8`, `scripts/loop/briefs/spec027-3a-edikt-migrate-to-v3.md`)
+- For an edited CLAUDE.md block, choose replace or keep. Replacement saves the old block under `.edikt/state/` before writing. Without a human answer, upgrade keeps it. Upgrade ends with `gov compile`. (`f1f5cebf`, `scripts/loop/briefs/upgrade-replace-or-keep.md`)
+- Upgrade repairs rejected permission values in project settings and asks before repairing user settings. Full settings installation refuses to overwrite an edited permissions block without `--overwrite-permissions`. Managed-permissions records are kept per settings file. (`50b9a70b`, `bc358068`, `docs/internal/reviews/2026-10-30-brain-028-specs/DECISIONS.md`)
+- Enable Codex hooks only if you want them. Upgrade does not opt existing projects in. Enabling them adds folder-trust and hook-trust prompts. New projects with no review-mode signal default to `standard`; the agent-to-agent review route has a separate switch. (`scripts/loop/briefs/spec031-11-init-and-config-opt-in.md`, `6ca40250`, `f10e46b1`)
+
+### Known limits
+
+- How a human-added field survives when the extractor regroups rules is undecided. This includes manual directives, suppressions and approvals. (`docs/internal/reviews/2026-10-30-brain-028-specs/DECISIONS.md`)
+- Extractor work remains: choose source spans that occur once, tighten force for confirmation outcomes and unbuilt capabilities, set a rule-count floor for short documents, and recover plain-statement coverage. (`docs/internal/reviews/2026-10-30-brain-028-specs/DECISIONS.md`)
+- On Codex CLI 0.177.4, Edikt blocked a protected patch and reported a shell rewrite at the next session. The reviewer found the planted violation, but encrypted prompts prevented independent verification of context isolation. Automatic routing keeps the launcher. Explicit sub-agent review requires a byte-preserving file writer. A changed or unverifiable reply must be reported as unreviewed.
+- The review-mode experiment remains deferred. Existing review settings stay in effect.
+- Unattended-run wording depends on EXP-012, which has not run. The runner is prepared; no result is claimed. (`scripts/loop/briefs/exp012-runner.md`, `docs/internal/reviews/2026-10-30-brain-028-specs/DECISIONS.md`)
+- Codex shell writes are detection only. Hooks do not launch reviews, and sidecar `verify` commands remain hints rather than gates. (`scripts/loop/briefs/spec031-9-doctor-states.md`, `scripts/loop/briefs/spec031-11-init-and-config-opt-in.md`)
+
 ## v0.9.1 (2026-10-11)
 
 **0.9.1: edikt now says what state the extraction contract is in, where it matters.** 0.9.0

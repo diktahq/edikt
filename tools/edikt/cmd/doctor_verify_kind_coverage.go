@@ -43,7 +43,7 @@ func runVerifyKindCoverageCheck(projectRoot string, w io.Writer) (warns int, ran
 		structural   int
 		tooling      int
 		behavioral   int
-		missingApprv []string // "ID#directive[N]" of behavioral entries lacking human_approved_at
+		missingApprv []string // one line per sidecar, retaining every unapproved reference
 		sidecarsSeen int
 		// unreadable holds sidecars that exist on disk but would not
 		// load, and unreadableDirs the artifact dirs that would not open.
@@ -87,6 +87,7 @@ func runVerifyKindCoverageCheck(projectRoot string, w io.Writer) (warns int, ran
 			sidecarsSeen++
 			id := strings.TrimSuffix(name, ".edikt.yaml")
 
+			var refs []string
 			for i, d := range sc.Directives {
 				switch d.VerifyKind {
 				case "structural":
@@ -96,7 +97,7 @@ func runVerifyKindCoverageCheck(projectRoot string, w io.Writer) (warns int, ran
 				case "behavioral":
 					behavioral++
 					if strings.TrimSpace(d.HumanApprovedAt) == "" {
-						missingApprv = append(missingApprv, id+"#directive["+itoa(i)+"]")
+						refs = append(refs, id+"#directive["+itoa(i)+"]")
 					}
 				}
 			}
@@ -109,9 +110,13 @@ func runVerifyKindCoverageCheck(projectRoot string, w io.Writer) (warns int, ran
 				case "behavioral":
 					behavioral++
 					if strings.TrimSpace(p.HumanApprovedAt) == "" {
-						missingApprv = append(missingApprv, id+"#prohibition["+itoa(i)+"]")
+						refs = append(refs, id+"#prohibition["+itoa(i)+"]")
 					}
 				}
+			}
+			if len(refs) > 0 {
+				missingApprv = append(missingApprv, strings.Join(refs, ", "))
+				warns += len(refs)
 			}
 		}
 	}
@@ -149,9 +154,8 @@ func runVerifyKindCoverageCheck(projectRoot string, w io.Writer) (warns int, ran
 	}
 
 	for _, ref := range missingApprv {
-		io.WriteString(w, "  WARN: behavioral verify "+ref+
-			" lacks human_approved_at — run `edikt sidecar approve`\n")
-		warns++
+		io.WriteString(w, "  WARN: behavioral verify missing human_approved_at — "+ref+
+			" — run `edikt sidecar approve`\n")
 	}
 
 	// Always emit the behavioral-approval policy line so adopters see the

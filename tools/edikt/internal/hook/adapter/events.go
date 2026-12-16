@@ -1,7 +1,7 @@
 package adapter
 
 // events.go — edikt's OWN on-disk event-log artifact shapes for
-// task-created.go/task-completed.go/worktreecreate.go/worktreeremove.go
+// task-created.go/task-completed.go
 // (PLAN-v080-reliability-core Phase 14). These are NOT Claude Code wire
 // replies — they are lines appended to $HOME/.edikt/events.jsonl, edikt's
 // own ledger format — but two of them (TaskCreatedEventJSON,
@@ -51,22 +51,6 @@ func TaskCompletedEventJSON(ts, taskID, taskName, status string) ([]byte, error)
 	}
 	e := event{TS: ts, Event: "task_completed", TaskID: taskID, TaskName: taskName, Status: status}
 	return MarshalPythonCompact(e)
-}
-
-// WorktreeEventJSON mirrors worktree-create.sh's and worktree-remove.sh's
-// own python3 json.dumps calls, field order ts, event, worktree. eventType
-// is "worktree_create" or "worktree_remove". Neither "event" nor "worktree"
-// is on the WIRE_FIELDS denylist, so this one could live in a handler file
-// without tripping the leak gate — kept here anyway, beside its two
-// siblings above, so all three of this hook batch's own event-log shapes
-// stay in one place.
-func WorktreeEventJSON(ts, eventType, worktree string) ([]byte, error) {
-	type event struct {
-		TS       string `json:"ts"`
-		Event    string `json:"event"`
-		Worktree string `json:"worktree"`
-	}
-	return MarshalPythonCompact(event{TS: ts, Event: eventType, Worktree: worktree})
 }
 
 // SubagentStartMessage renders subagent-start.sh's own governance heads-up

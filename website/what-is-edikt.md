@@ -7,11 +7,13 @@ description: "edikt governs your architecture and compiles your engineering deci
 
 **The governance layer for agentic engineering.**
 
-AI coding agents have memory. They don't have governance. That memory is local — never shared, never reviewed, never consistent across a team. Architectural decisions made last month live in Slack threads or nowhere. Standards exist in a memory file (`CLAUDE.md`, on Claude Code — edikt's current harness, with others planned) that drifts the moment someone forgets to update it.
+AI coding agents have memory. They don't have governance. That memory is local — never shared, never reviewed, never consistent across a team. Architectural decisions made last month live in Slack threads or nowhere. Standards exist in a memory file (`CLAUDE.md`, on Claude Code — one of edikt's supported harnesses) that drifts the moment someone forgets to update it.
 
 The result: every engineer's agent works differently. Same team, same codebase, different output. Decisions contradicted. Patterns ignored. Technical debt generated at machine speed.
 
 edikt governs your architecture and compiles your engineering decisions into automatic enforcement. It governs the Agentic SDLC from requirements to verification. It doesn't tell you what to build. It ensures that what you decided to build is what actually gets built.
+
+The lifecycle examples below describe the Claude Code integration. [Codex support](#codex-support) delivers governance instructions, optional hooks for visibility and managed-region protection, and review by instruction; its hooks do not check rule compliance.
 
 ## The problem
 
@@ -98,7 +100,7 @@ While the two systems handle what gets decided and what gets built, the governan
 - Feature shipped → drift detection verifies it matches the spec and ADRs
 - New engineer joins → same standards, same agents, same decisions, day one
 
-These aren't prompts. They're platform primitives — lifecycle hooks that fire automatically, path-conditional rules that gate on file type, and quality gates that block progression. edikt uses the harness's enforcement surface, not its conversation surface. Today that harness is Claude Code.
+These aren't prompts. They're platform primitives — lifecycle hooks that fire automatically, path-conditional rules that gate on file type, and quality gates that block progression. edikt uses the harness's enforcement surface, not its conversation surface. This lifecycle description applies to Claude Code; Codex has the narrower coverage described below.
 
 ## What edikt installs
 
@@ -166,7 +168,7 @@ They also sit upstream of your linter. The best engineering teams don't fix lint
 
 ### Lifecycle hooks
 
-15 lifecycle hooks govern the session — ensuring governance stays present throughout, not just at session start. The ones most relevant day to day:
+Claude Code hooks run at specific points during the session. These are the events you’ll see most often.
 
 | Hook | What it does |
 |------|-------------|
@@ -215,13 +217,13 @@ Structured requirements with acceptance criteria, generated from your descriptio
 
 **Writing the spec:**
 
-> "Write a spec for PRD-005"
+> "Write a spec for PRD-NNN"
 
 edikt routes to `architect`, scans your codebase, and reads your existing ADRs before generating a technical specification from the accepted PRD — architecture decisions, trade-offs, alternatives considered.
 
 **Planning execution:**
 
-> "Create a plan for SPEC-005"
+> "Create a plan for SPEC-NNN"
 
 Phased execution with specialist pre-flight review:
 
@@ -254,7 +256,7 @@ These fire automatically — you don't trigger them. When a specialist agent det
 
 It compares what got built against the PRD acceptance criteria, spec requirements, artifact contracts, and ADR compliance.
 
-<Terminal title="Drift report — SPEC-005">
+<Terminal title="Drift report — SPEC-NNN">
 <T>SUMMARY</T>
 <T ok>  14 compliant (high confidence)</T>
 <T hi>  2 likely compliant (medium)</T>
@@ -275,9 +277,9 @@ It compares what got built against the PRD acceptance criteria, spec requirement
 <T>  Rules:        4 active (code-quality, testing, security, go)</T>
 <T>  Agents:       7 installed</T>
 <T>  Decisions:    12 ADRs, 1 invariant</T>
-<T>  Plan:         PLAN-007 Phase 2/4 — in progress</T>
+<T>  Plan:         PLAN-NNN Phase 2/4 — in progress</T>
 <T>CHAIN STATUS</T>
-<T hi>  PRD-005 accepted → SPEC-005 accepted → artifacts accepted → PLAN-007 in progress</T>
+<T hi>  PRD-NNN accepted → SPEC-NNN accepted → artifacts accepted → PLAN-NNN in progress</T>
 <T>GATE ACTIVITY</T>
 <T ok>  security: 1 critical finding (resolved)</T>
 <T ok>  dba: no findings</T>
@@ -289,7 +291,7 @@ Commit `.claude/` and `docs/` to your repo. Every engineer gets identical govern
 
 What this means for code review: the standards violations stop arriving. When every engineer's agent follows the same rules, the same architecture decisions, and the same quality gates, code review shifts from catching formatting and pattern violations to evaluating design decisions. The baseline is handled.
 
-What this means for onboarding: a new engineer opens the project, runs Claude Code (edikt's current harness), and gets the same governance as the engineer who set it up six months ago. The standards, the decisions, the agents — all there. No tribal knowledge. No "ask Marcus how we do error handling here."
+What this means for onboarding: a new engineer opens the project, runs Claude Code (one of edikt's supported harnesses), and gets the same governance as the engineer who set it up six months ago. The standards, the decisions, the agents — all there. No tribal knowledge. No "ask Marcus how we do error handling here."
 
 No drift between teammates. The junior engineer follows the architecture from day one.
 
@@ -311,21 +313,71 @@ Maintenance is low by design. Rules update when you run the install script again
 
 ## Why Claude Code today
 
-Claude Code today — Codex and other harnesses next. edikt's governance loop depends on platform primitives: path-conditional rules, lifecycle hooks that can actually block a write (not just observe it), slash commands, and sub-agent orchestration. "Quality gates" isn't a separate platform primitive any of these harnesses expose — it's what edikt builds on top of blocking hooks plus specialist agents, on any harness that has both.
+The full lifecycle uses Claude Code slash commands, specialist agents and phase evaluation. Teams using Codex can share the same decisions through the project instructions and skills below. The active harness controls model selection. An explicit override applies only where it is supported.
 
-**Researched from public documentation, August 2026 — this space moves fast, treat this as a snapshot, not a permanent scorecard:**
+## Codex support
 
-| Feature | Claude Code | Codex | Cursor | Copilot | Windsurf |
-|---------|:-----------:|:-----:|:------:|:-------:|:--------:|
-| Path-conditional rules | Yes | Partial — directory-scoped `AGENTS.md`, not glob patterns | Yes — `.mdc` glob frontmatter | Yes — `applyTo` glob instructions | Yes — glob trigger mode |
-| Lifecycle hooks that can block | Yes | Yes — 11 event types, blocking confirmed on 5 of them | Yes — 18 event types, hooks can return `continue: false` | Partial — hooks found, only confirmed for logging/audit | Not found |
-| Compaction-aware recovery | Partial — `PostCompact` only, no `PreCompact` | **Yes — both `PreCompact` and `PostCompact`, can even prevent compaction** | Has `preCompact`; recovery behavior unconfirmed | Not found | Not found |
-| Slash commands | Yes | Yes — 40+ built-in | Yes — custom commands since v1.6 | Yes — built-in + custom agent commands | Yes — workflows as `/name` |
-| Sub-agent orchestration | Yes — 18-agent roster, plan-integrated | Yes — 136+ agent definitions across 10 categories | Yes — Subagents (v2.4, Jan 2026), parallel dispatch | Yes — custom agents + Fleet mode | Not found |
+Add `codex` to `platforms` in `.edikt/config.yaml` while retaining `claude`:
 
-Sources: [Codex hooks](https://learn.chatgpt.com/docs/hooks) · [Codex AGENTS.md](https://developers.openai.com/codex/guides/agents-md) · [Codex slash commands](https://developers.openai.com/codex/cli/slash-commands) · [Cursor Rules](https://cursor.com/docs/rules) · [Cursor Hooks](https://cursor.com/docs/hooks) · [Cursor Subagents](https://cursor.com/changelog/2-4) · [GitHub Copilot custom instructions](https://docs.github.com/en/copilot/how-tos/copilot-cli/customize-copilot/add-custom-instructions) · [GitHub Copilot custom agents](https://docs.github.com/en/copilot/how-tos/copilot-sdk/features/custom-agents) · [Windsurf Workflows](https://docs.windsurf.com/windsurf/cascade/workflows) · [Windsurf Rules](https://www.skillwright.app/blog/windsurf-rules-guide)
+```yaml
+platforms: [claude, codex]
+codex:
+  hooks:
+    enabled: false
+  review:
+    route: auto
+```
 
-The honest read: rules and slash commands are table stakes across the field now — that's not a moat. Blocking hooks and multi-agent orchestration are where it gets uneven, and Codex looks the most complete of the four on exactly those two — which is the concrete reason it's the named "next," not just the next-best-known name. The knowledge base (project-context.md, ADRs, specs, docs) is plain markdown that already works on any of them. What edikt hasn't built yet is the governance loop running natively on anything but Claude Code — that's an integration project, not a research problem, and this table is the argument for why Codex is where that project starts.
+Governance compile writes the root `AGENTS.md` managed block and `.agents/skills/`. Commit those generated instructions so teammates receive the same governance. Hooks are a separate project opt-in: `codex.hooks.enabled` defaults to `false`. Instructions and review remain available with hooks off.
+
+### Opt in to hooks
+
+During interactive setup in Claude Code (`/edikt:init`), edikt asks once per invocation when it detects a `.codex/` directory, an `AGENTS.md` file, or Codex on `PATH`. Only an explicit yes enables hooks. Other answers and non-interactive runs leave this setting unchanged; they do not revoke an existing team opt-in.
+
+Use `edikt config` through `/edikt:config set codex.hooks.enabled true` or `/edikt:config set codex.hooks.enabled false` to change it later. The helper command is `edikt config codex-hooks set true` (or `false`). Then run `/edikt:gov:compile` to apply the setting. Compile generates `.codex/hooks.json` only when both `platforms` includes `codex` and the hook setting is `true`; disabling removes only edikt-owned hook configuration.
+
+Codex presents two independent decisions: **folder trust** and **hook review** (the hook-trust prompt, “Hooks need review”), observed on Codex 0.166.0. edikt cannot grant either, and never writes Codex trust state. Review and answer those prompts in Codex. A changed hook definition can require hook review again; a separate clone needs both trust decisions again, observed on Codex 0.166.0.
+
+### What the hooks cover
+
+edikt registers only `SessionStart` and `PreToolUse` for Codex:
+
+- `SessionStart` checks generated-file integrity, emits an `edikt: ` session line, and writes a heartbeat to the existing hook journal outside the repository. Its successful payload says `edikt: session hook ran (edikt vX.Y.Z, <nonce>)`; failures emit `edikt: DEGRADED (<reason>)`.
+- `PreToolUse` protects edikt-managed regions and wholly generated surfaces, including `.codex/hooks.json`, against `apply_patch`/`Edit`/`Write` changes. After five denies in a session the guard becomes report-only and journals that state.
+- Shell coverage is **detection only** through the integrity record outside the repository. Shell writes are not denied. Changes to protected generated files are reported at the next `SessionStart` or by `edikt doctor` as `DEGRADED (protected-file-changed)`.
+
+These hooks provide visibility and managed-region protection only. They do not check every governance rule or run sidecar `verify` hints. There is no Codex Stop hook or Stop nudge. Hook faults can let a tool run, observed on Codex 0.166.0; opting in alone is not evidence of protection.
+
+### A missing session line
+
+The generated `AGENTS.md` instruction asks the agent to tell you when no line starting `edikt: ` is present: **edikt hooks may not be running**. A line is not proof of a healthy setup, and a missing line does not establish the cause. Acceptance and human visibility of the emitted `systemMessage` session line remain unmeasured; the earlier `additionalContext` channel reached the model without a visible TUI line, observed on Codex 0.166.0.
+
+Run `edikt doctor` (or `/edikt:doctor`) in the checkout you are using. It is the authority for hook status:
+
+| State | Meaning |
+| --- | --- |
+| `OFF` | The project hook opt-in is disabled. |
+| `UNVERIFIED` | Other checks pass, but the live journal lacks successful evidence for both `SessionStart` and `PreToolUse` at the current hooks-file hash and edikt version. |
+| `DEGRADED` | A check failed; doctor names the reason, such as missing trust entries, changed protected files, an unsafe binary path, or an unknown Codex version. |
+| `ENFORCED` | Registration, integrity, binary path and install receipt, version pin, trust entries, verified Codex version, and current journal evidence all pass. This state covers managed-region protection only. |
+
+**Current limit:** doctor reports the running Codex version as unknown because it has no authorised measured source for it. Enabled hooks therefore cannot currently reach `ENFORCED`; even with other checks passing, doctor reports `DEGRADED (codex-version-unknown)`. Trust entries alone and a printed session line do not replace journal evidence. Doctor also reports journal counts and the last typed failure.
+
+For linked worktrees, hooks came from the main checkout only when the worktree also carried `.codex/hooks.json`, observed on Codex 0.166.0. Doctor names both checkouts and their delivery-map and integrity-record sources. Behaviour on other Codex versions remains unmeasured; do not assume it matches this observation.
+
+### Review is an instruction
+
+The `AGENTS.md` block and `edikt-review` skill instruct the agent to request a review when work is complete and before a pull request, in a fresh context. Give the reviewer only the prepared run directory, without the author's conversation summary or opinion of the change. A review that did not run is not a pass. Hooks never launch the reviewer.
+
+`codex.review.route` accepts `auto` (default), `subagent`, or `launcher`:
+
+| Route | Behaviour |
+| --- | --- |
+| `auto` | Selects the native sub-agent only with verified fresh-context evidence for the installed Codex version; otherwise selects the launcher. Current version evidence is insufficient, so it selects the launcher. |
+| `subagent` | The skill prepares the run, spawns `edikt-reviewer` with `fork_turns="none"`, saves its reply unmodified, then records the verdict. Explicit selection does not establish verified freshness. |
+| `launcher` | Starts a separate read-only review process with a scratch Codex home. Unattended and CI invocations use this route. If the sandbox prevents it running, report “not reviewed”. |
+
+Without `fork_turns="none"`, sub-agents inherited the parent conversation, observed on Codex 0.166.0. The native reviewer inherits the session's model, sandbox and permissions; its reading discipline is an instruction, not a read-only permission boundary. The binary validates the relayed verdict but cannot authenticate an author's schema-valid edit or omission. Doctor reports the route in effect and whether freshness is verified.
 
 ---
 

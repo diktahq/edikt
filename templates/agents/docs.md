@@ -87,6 +87,10 @@ Audit report format:
 1. ...
 ```
 
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
+
 ---
 
 REMEMBER: Documentation that lies is worse than no documentation. It misdirects the engineer who trusts it. Every gap you close is an incident that doesn't happen at 2am.

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"os"
 	"os/exec"
+	"strings"
 	"time"
 )
 
@@ -48,6 +49,7 @@ const (
 	// phase is a completion claim, and a criterion in it that nobody measured
 	// leaves that claim unproven.
 	StatusUnmeasuredNoCommand  = "unmeasured: no verify command"
+	StatusUnmeasuredNoTests    = "unmeasured: no tests ran"
 	StatusSkippedOperational   = "skipped: operational"
 	StatusSkippedInformational = "skipped: informational"
 	// StatusSkippedSuppressed marks a directive listed in the sidecar's own
@@ -145,7 +147,7 @@ const noCommandDetail = "no verify command declared: this criterion's evidence i
 // place that counts, marks or gates on "unmeasured" asks this, so a status
 // added here cannot be counted in one place and missed in another.
 func IsUnmeasured(status string) bool {
-	return status == StatusUnmeasured || status == StatusUnmeasuredNoCommand
+	return status == StatusUnmeasured || status == StatusUnmeasuredNoCommand || status == StatusUnmeasuredNoTests
 }
 
 // RunOne executes a single verify command and returns the recorded Result.
@@ -210,6 +212,8 @@ func RunOne(id, statement, verifyCmd string, opts RunOptions) Result {
 	err := cmd.Run()
 	res.DurationMS = time.Since(start).Milliseconds()
 
+	// Inspect both full streams before the report excerpts discard later lines.
+	noTests := err == nil && noTestsRan(stdout.Bytes(), stderr.Bytes())
 	res.StdoutExcerpt = truncate(stdout.Bytes(), ExcerptCap)
 	res.StderrExcerpt = truncate(stderr.Bytes(), ExcerptCap)
 
@@ -220,6 +224,12 @@ func RunOne(id, statement, verifyCmd string, opts RunOptions) Result {
 	}
 	if err == nil {
 		res.Status = StatusPassed
+		// Go exits zero for an empty selection. Only anchored Go markers with
+		// no evidence of an executed test in either stream are unmeasured;
+		// mixed-package runs that executed any test remain genuine passes.
+		if noTests {
+			res.Status = StatusUnmeasuredNoTests
+		}
 		res.ExitCode = 0
 		return res
 	}
@@ -233,6 +243,25 @@ func RunOne(id, statement, verifyCmd string, opts RunOptions) Result {
 	res.ExitCode = -2
 	res.StderrExcerpt = truncate([]byte(err.Error()+"\n"+res.StderrExcerpt), ExcerptCap)
 	return res
+}
+
+func noTestsRan(streams ...[]byte) bool {
+	marker := false
+	for _, stream := range streams {
+		for line := range strings.SplitSeq(string(stream), "\n") {
+			if strings.HasPrefix(line, "=== RUN") || strings.HasPrefix(line, "--- PASS") {
+				return false
+			}
+			if strings.HasPrefix(line, "ok") && !strings.Contains(line, "[no tests to run]") {
+				return false
+			}
+			if line == "testing: warning: no tests to run" ||
+				((strings.HasPrefix(line, "ok\t") || strings.HasPrefix(line, "ok ")) && strings.HasSuffix(line, "[no tests to run]")) {
+				marker = true
+			}
+		}
+	}
+	return marker
 }
 
 // truncate returns the first cap bytes of b as a string.

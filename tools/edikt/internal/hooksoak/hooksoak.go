@@ -136,7 +136,7 @@ func GroupHooks(f hook.File, group int) ([]string, error) {
 	}
 	var names []string
 	for _, r := range f.Hooks {
-		if r.Class == class && r.Status == hook.StatusMigrated {
+		if r.Command == "" && r.Class == class && r.Status == hook.StatusMigrated {
 			names = append(names, r.Name)
 		}
 	}

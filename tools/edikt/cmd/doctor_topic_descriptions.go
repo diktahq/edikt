@@ -4,22 +4,9 @@ package cmd
 // description approval ceremony (RouteProposals in internal/govrun/
 // proposals.go).
 //
-// RouteProposals already refuses to invent a description: an unapproved
-// topic gets a pending-queue entry, and render (topic.md.tmpl,
-// phaseb/skillpackage.go) substitutes an explicit "no approved topic
-// description" placeholder rather than emitting a blank string. That
-// placeholder is not silent — but it is not a routing signal either: a
-// skill package whose frontmatter description says "no approved
-// description — run `sidecar approve ...`" cannot be matched to any real
-// task, so a project that accumulates pending topics quietly loses
-// routing coverage for exactly those topics. The one place this backlog
-// is surfaced today is the one-shot compile summary line
-// (ProposalRoutingReport.Report(), printed once per `gov compile` run) —
-// it does not persist, so a project that compiled once and then sat idle
-// has no standing way to rediscover how many topics are still unrouted.
-//
-// This check makes that backlog a durable, repeatable `doctor` signal,
-// the same way schema-pin drift and orphaned surfaces are.
+// Unapproved topics render a label derived from active record ids and titles.
+// This check keeps the outstanding description-approval work visible between
+// compiles, including proposals waiting for approval and empty queue slots.
 
 import (
 	"fmt"
@@ -81,7 +68,7 @@ func runTopicDescriptionsCheck(projectRoot string, out io.Writer) (warnCount int
 	sort.Strings(empty)
 
 	total := len(proposed) + len(empty)
-	fmt.Fprintf(out, "  WARN: %d topic(s) have no approved description — their skill package and topic-file routing signal is a placeholder, not a real match target:\n", total)
+	fmt.Fprintf(out, "  WARN: %d topic(s) have no approved description — their skill package and topic file render the record-derived fallback label:\n", total)
 	if len(proposed) > 0 {
 		fmt.Fprintf(out, "    proposed, awaiting approval (%d): %s — run: edikt sidecar approve --kind topic-description --list\n", len(proposed), strings.Join(proposed, ", "))
 	}

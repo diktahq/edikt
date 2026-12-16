@@ -1,5 +1,5 @@
 ---
-title: "FAQ — edikt Governance for Claude Code"
+title: "FAQ — edikt for Claude Code and Codex"
 description: "Common questions about edikt: governance chain, drift detection, quality gates, compiled directives, team setup, and Claude Code compatibility."
 ---
 
@@ -7,11 +7,11 @@ description: "Common questions about edikt: governance chain, drift detection, q
 
 ## Do I commit `.claude/rules/` to git?
 
-**Yes.** Commit everything edikt generates — `.claude/rules/`, `.claude/CLAUDE.md`, `.claude/settings.json`, `.claude/agents/`, `docs/`, `.edikt/config.yaml`. This is how the whole team benefits. When a teammate opens the project in Claude Code, they get the same governance automatically.
+**Yes.** Review the diff and commit the shared rules, project configuration and managed instructions. For Codex, include `AGENTS.md` and `.agents/skills/`. Keep personal settings and local state out of version control.
 
 ## Will edikt overwrite my existing CLAUDE.md?
 
-No. edikt generates `.claude/CLAUDE.md` (inside the `.claude/` directory), not the root `CLAUDE.md`. If you have an existing root `CLAUDE.md`, edikt won't touch it.
+Setup adds a managed block to the root `CLAUDE.md`. It preserves your text outside the block. When upgrading an edited block, review the diff before choosing whether to keep or replace it. If the file uses legacy markers, run `/edikt:upgrade` first.
 
 ## What's the difference between edikt and just writing a CLAUDE.md?
 
@@ -63,7 +63,7 @@ of 420 previously-`advisory` directives in this project's own corpus. On a corpu
 those 404 rules stopped being informational and started binding.
 
 v0.7.0 also refused a `must`-grade edit at the moment it landed. That channel is **retired** as of
-v0.9.0 (ADR-083): nothing is denied, warned about, or annotated when an edit lands. A `must`-grade
+v0.9.0 (ADR-083): ordinary edits no longer trigger directive enforcement. Opt-in Codex hooks can still protect managed files. A `must`-grade
 directive reaches the model *before* it writes — through the always-on core and through the topic file
 for the path being touched — and `/edikt:gov:verify-diff` reviews the finished diff against every
 directive at phase end.
@@ -71,7 +71,7 @@ directive at phase end.
 This isn't a bug to route around — it's an existing rule finally saying what it means. If a directive
 reads stricter than you meant it, reword it to genuinely conditional language (`SHOULD`, `MAY`, or a
 qualified `MUST`) rather than working around it. Full detail:
-[Upgrading to v0.7.0](/guides/v0.7.0-upgrade).
+[Extraction and delivery](/governance/pillars).
 
 ## How do I compile governance?
 
@@ -107,9 +107,9 @@ edikt uses Claude Code's official platform primitives — rules, hooks, agents, 
 
 edikt has tracked every Claude Code platform change since rules were introduced. Breaking changes are rare; when they happen, edikt ships a patch.
 
-## Does it work with Cursor or other AI tools?
+## Which coding assistants does v1 support?
 
-The knowledge base (project-context.md, ADRs, specs, product docs) is plain markdown that works anywhere. But the governance loop — lifecycle hooks, path-conditional rules, quality gates, specialist agents, slash commands — currently only works in Claude Code, the most advanced harness for the primitives that loop depends on. Claude Code today — other harnesses are the stated direction, not a closed door. See [Why Claude Code today](/what-is-edikt#why-claude-code-today) for the full breakdown.
+Claude Code provides the full slash-command workflow. [Codex support](/what-is-edikt#codex-support) includes project instructions, skills, review and optional interactive hooks. Other tools can read the Markdown records. Edikt v1 has no dedicated hook or review integration for those tools.
 
 ## How do I update rules after changing config?
 
@@ -117,7 +117,7 @@ Edit `.edikt/config.yaml`, then run `/edikt:init` again. edikt regenerates rules
 
 ## Something broke. How do I reset?
 
-Delete `.claude/rules/` and `.edikt/config.yaml`, then run `/edikt:init` again. Or run `/edikt:doctor` to diagnose the issue first.
+Run `/edikt:doctor` first. Back up your work before repairing configuration or regenerating rules. Check the [upgrade guide](/guides/upgrading) for migration steps.
 
 ## How do I roll back a bad release?
 

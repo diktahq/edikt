@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # hook-registry-settings-drift.sh — SPEC-014 SR-018 reconciliation gate.
 #
-# THREE PLACES DESCRIBE THE SAME 24 FILES
+# THREE PLACES DESCRIBE THE SAME 19 FILES
 #
 #   templates/hooks/registry.yaml     name, event, file, class, status
 #   templates/settings.json.tmpl      which file the host runs on which event
@@ -115,6 +115,17 @@ if not helpers:
     failures.append("could not read any exemption entries from %s — the reconciliation "
                     "against its enumeration measured nothing" % init_test_path)
 
+command_rows = [r for r in rows if r.get("command")]
+for r in command_rows:
+    name, event = r["name"], r.get("event")
+    if (r.get("host") != "codex" or r.get("file") or
+        (name, event) not in {("session-start", "SessionStart"), ("pre-tool-use", "PreToolUse")} or
+        r["command"] != "edikt hook run %s --host codex" % name):
+        failures.append("invalid command registration: " + name)
+if len(command_rows) != 2:
+    failures.append("expected two command registrations, observed %d" % len(command_rows))
+rows = [r for r in rows if not r.get("command")]
+
 by_file = {}
 for r in rows:
     by_file.setdefault(r["file"], []).append(r)
@@ -173,6 +184,7 @@ if failures:
     sys.exit(1)
 
 if not quiet:
+    print("hook-registry-drift: %d command registration(s) validated; renderer parity is measured by TestRegistryParity." % len(command_rows))
     lib = sum(1 for r in rows if r["class"] == "library")
     print("hook-registry-drift: %d registry row(s) reconciled against %d wired hook(s) in "
           "%s, %d shipped .sh file(s) and %d exemption entr(ies) in %s; 0 disagreements "

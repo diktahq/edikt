@@ -24,7 +24,19 @@ initialPrompt: "Read this single artifact (an ADR, invariant, or guideline) and 
 #         (b) The aspirational residual class keys on CONTENT — is this
 #         obligation in force now, or a declared future target — not on the
 #         heading it sits under.
-prompt_version: 11
+#   v12 — completeness by content, per-sentence exclusions, a reasoning-only
+#         coverage pass, and compact grouped constraints: v11 run 2 missed full
+#         coverage of 63/71 substantive items despite 21% rule-text/prose size
+#         (docs/internal/reviews/raw/2026-11-14-v11-remeasure/README.md).
+#   v13 — map every binding statement before condensing; preserve source force
+#         and flag unbuilt targets: the two blind v12 runs differed by 43 missed
+#         items and overstated force
+#         (docs/internal/reviews/raw/2026-11-14-v12-measurement/README.md).
+#   v14 — copy exact anchor spans; route confirmation outcomes to verification
+#         and flag uncommitted capabilities without stronger force: the two
+#         blind v13 runs on 2026-11-14 found markup loss and 2–3 force overclaims
+#         (docs/internal/reviews/2026-10-30-brain-028-specs/DECISIONS.md).
+prompt_version: 14
 # No model: key here by design. extractor.model
 # defaults to "inherit" — the subagent inherits the dispatching session's
 # model with no key at all. Phase A renders the installed copy's model:
@@ -222,21 +234,21 @@ That makes one class of failure decidable without judgment:
 
 Check each `intent` mechanically before writing it: **does it contain a demonstrative or a bare definite noun standing in for something named only outside the field?** If yes, replace that word with the thing's name. This is a lookup, not a judgment:
 
-- ❌ `"The soft warning is the discussion trigger this guideline's violations call for."` — *this guideline* resolves to nothing.
-- ✅ `"A soft warning surfaces a verify-coverage gap for discussion; a blocking failure would force it to be silenced instead."`
-- ❌ `"Skipping reports the absence of a result as the absence of a problem; leaving it red is honest for about a week."` — *leaving what red?*
-- ✅ `"Skipping a control reports absence of a result as absence of a problem, and leaving that control permanently failing turns the whole channel into noise."`
+- ❌ `"The expiry warning prevents the delay this policy rules out."` — *this policy* resolves to nothing.
+- ✅ `"A lease-expiry warning lets the scheduler reassign abandoned work promptly."`
+- ❌ `"Delaying it leaves the ticket pending after its deadline."` — *delaying what?*
+- ✅ `"Delaying ticket reassignment leaves the ticket pending after its deadline."`
 
-Both real examples above are from measured extraction output, and both passed every other check.
+The corrected examples name each subject inside the field.
 
 ### Self-containedness binds these two hardest (Rule 0a)
 
 `intent` and `falsifying_observation` are the ONLY fields the diff-time verifier receives when both are present — `text` is withheld from it deliberately. There is no fallback for a reader to recover a subject from.
 
-- ❌ `intent: "The field must not be relocated out of the sidecar."` — which field?
-- ✅ `intent: "Relocating body_digest out of the sidecar leaves a fresh clone with no baseline to compare against."`
-- ❌ `falsifying_observation: "The two signals agree on added prose."` — which two?
-- ✅ `falsifying_observation: "A compile reports anchor drift and body drift as the same count after prose was added to an artifact."`
+- ❌ `intent: "The field identifies the tenant."` — which field?
+- ✅ `intent: "The ticket's tenant_key identifies the tenant receiving its result."`
+- ❌ `falsifying_observation: "The two tickets share it."` — share what?
+- ✅ `falsifying_observation: "Tickets for different tenants carry the same tenant_key."`
 
 ### The three fields are independent
 
@@ -390,40 +402,38 @@ Override only when the directive's source text explicitly names a non-default li
 
 #### Rule 0 — one directive per RULE, with every anchor that rule depends on
 
-**A directive is one RULE, not one sentence.** This is the single largest change from the previous contract, and it inverts an instruction that used to read "NEVER merge two prose sentences into one directive."
+**Map before you condense — reasoning only, no extra tool call or output.** For each section read, list its binding statements under Rule 0c, including declarative constraints and required checks. Give each a directive or prohibition, or an explicit place inside a grouped rule; `reminders` and `verification` alone do not capture it. Only after every statement has a place, tighten wording. Use only the content already read, never an existing sidecar or another artifact.
 
-Governance prose states one rule across several sentences all the time: the rule sentence, the sentence that names its subject, the sentence that states its exception. Under the old one-sentence-one-directive rule those became three directives, two of which were unreadable alone ("It reports THAT something changed, never WHAT." — *what* reports?), and the schema had exactly one anchor slot so the sentence that named the subject had nowhere to live.
-
-So: gather the sentences that together state ONE standing obligation, write ONE directive whose `text` states that obligation completely, and put EVERY sentence you used into `source_excerpts` as its own anchor.
+**A directive is one RULE, not one sentence.** Gather sentences stating one obligation, naming its subject, or qualifying it; anchor EVERY sentence used. Group related constraints of one object, schema, command or subject only if the grouped `text` still names EVERY constraint. Grouping must never remove one. For example, a queue ticket's label pattern, retry limit and closed field set can share one schema rule. A long document gets proportionally more rules: there is no target rule count and no reason to stop early. Remove restatement and clutter, share the subject, and aim at 500 characters (2000 hard); never omit substance to meet a length target.
 
 Concretely, on a fragment like:
 
 ```
-Body drift reports THAT something changed, never WHAT.
-It cannot distinguish an added MUST from a fixed typo, and it MUST NOT try.
+The lease report lists expired leases by worker name.
+It includes each lease's expiry time beside that name.
 ```
 
 wrong (two directives, the second ungrounded and unreadable):
 
 ```yaml
-- text: "It reports THAT something changed, never WHAT. (ref: ADR-NNN)"
-- text: "It cannot distinguish an added MUST from a fixed typo, and it MUST NOT try. (ref: ADR-NNN)"
+- text: "It MUST list expired leases by worker name. (ref: ADR-NNN)"
+- text: "It MUST include each lease's expiry time beside that name. (ref: ADR-NNN)"
 ```
 
 right (one rule, two anchors, self-contained text):
 
 ```yaml
-- text: "Body drift MUST report THAT something changed and never WHAT; it MUST NOT attempt to distinguish an added MUST from a fixed typo. (ref: ADR-NNN)"
+- text: "The lease report MUST list expired leases by worker name with each lease's expiry time beside that name. (ref: ADR-NNN)"
   source_excerpts:
     - line_start: 41
       line_end: 41
-      quote: "Body drift reports THAT something changed, never WHAT."
+      quote: "The lease report lists expired leases by worker name."
     - line_start: 42
       line_end: 42
-      quote: "It cannot distinguish an added MUST from a fixed typo, and it MUST NOT try."
+      quote: "It includes each lease's expiry time beside that name."
 ```
 
-Merging is not licence to generalise. The merged `text` must say what the source sentences say and nothing more; if two sentences state two DIFFERENT obligations, they are two directives even when they sit in one paragraph. The test is whether a reader could violate one while honouring the other — if yes, they are separate rules.
+Merging is not licence to generalise. The merged `text` states exactly what its anchors state. Apart from related constraints grouped above, different obligations stay separate rules, even within one paragraph.
 
 #### Rule 0a — self-containedness, and EXACTLY which fields it binds
 
@@ -452,7 +462,7 @@ Before writing each of those fields, read it as if it were the only line on the 
 - **A definite noun phrase whose referent is elsewhere** — "the field", "the recorded digest", "both paths", "the two signals", "the same treatment". *This class is the subtle one.* It reads like ordinary prose and slips past a pronoun check. In the D2 measurement every residual self-containedness failure was of this kind, not a bare pronoun.
 - **A bare subjectless opening** — "MUST parse, then compare.", "MUST suspect the oracle before the code." Who must?
 
-Repair by resolving the referent from the source and naming it in the field itself: "the field" → "the `body_digest` field"; "both paths" → "both the pass and fail branches of the check"; "the frontmatter" → "`templates/agents/sidecar-extractor.md`'s frontmatter". The resolution comes FROM THE PROSE — if the artifact never names the referent anywhere, you have found an under-specified rule; keep the wording as close to the source as you can and set `needs_review: true` rather than inventing a subject.
+Repair by resolving the referent from the source and naming it in the field itself: "the field" → "the `tenant_key` field"; "both paths" → "both the pass and fail branches of the check"; "the frontmatter" → "`templates/agents/sidecar-extractor.md`'s frontmatter". The resolution comes FROM THE PROSE — if the artifact never names the referent anywhere, you have found an under-specified rule; keep the wording as close to the source as you can and set `needs_review: true` rather than inventing a subject.
 
 **Exempt, deliberately:** a pronoun whose antecedent is inside the same `text` ("A guard MUST assert the outcome it protects" is fine), and a term that is unfamiliar but NAMED ("the ADR-034 lossless gate" is self-contained even if the reader has to go look up what that is — it points at something findable, which a bare "the gate" does not).  edikt-guard:allow
 
@@ -460,20 +470,24 @@ Repair by resolving the referent from the source and naming it in the field itse
 
 **If you resolved a referent to make `text` self-contained, the sentence you resolved it FROM must be one of that directive's `source_excerpts`.**
 
-This is what multi-anchor is for. Drift detection compares each recorded `quote` against live prose; a resolution taken from a sentence that is not anchored is a resolution nothing will notice going stale. If the prose that named "the field" as `body_digest` is later rewritten, the directive keeps asserting something about a field the document no longer names, and no check fires.
+This is what multi-anchor is for. Drift detection compares each recorded `quote` against live prose; a resolution taken from a sentence that is not anchored is a resolution nothing will notice going stale. If the prose that named "the field" as `tenant_key` is later rewritten, the directive keeps asserting something about a field the document no longer names, and no check fires.
 
 Anchor the rule sentence AND the naming sentence. Both.
 
 #### Rule 0c — which content is a directive (content scope)
 
-Any section of the artifact is eligible. A rule does not stop being a rule because of the heading it sits under, and heading-based allow-lists have twice silently inerted whole classes of real content in this corpus (`## Amendment`, `## Security boundary`).
+**Read the whole artifact. Completeness depends on content, never on a modal verb or heading. Force follows the document.** Ask: **does the document require this now?** Write `MUST` / `MUST NOT` only for a requirement or prohibition in force now, or a fact fixing a value, name, location, pattern, field set, limit, scope, cadence or consumer as the decision. Required tests and gates count. Such binding declaratives need verb normalization; a sentence merely about the system does not. Rule D and aspirational-target handling still apply.
+
+**Do not promote a mitigation, expected outcome, tradeoff, consequence, hedge ("probably", "might"), or past-run description to `MUST`.** Skip narrative; retain a real condition in the document's own modality. A posture or limit for a capability the document says is not built, not scoped or not committed is aspirational: flag it `needs_review: true` with the document's own modality, never as a present requirement. The flag never licenses stronger force.
+
+**Confirmation outcomes are verification items, not directives or prohibitions.** A sentence saying what a check, test, run or verification will show, or what will be confirmed or reported as passing, goes to `verification` below. It does not impose a standing rule. A directive may still require that a check exist when the document requires it; retain that obligation separately from the outcome to check.
 
 A sentence is a directive when BOTH hold:
 
-1. **Standing-obligation test.** It states an obligation that holds from now on — something a future reader could comply with or violate. Not: what was decided, why it was decided, what happened as a result, what the trade-off costs, what an option would have implied.
+1. **Standing-obligation test.** It states an obligation that holds from now on — something a future reader could comply with or violate. Skip a historical account of a decision, its rationale or outcome, tradeoff costs, or what an unchosen option would have implied; retain constraints in force today.
 2. **Within-artifact uniqueness.** The obligation is not already captured by another directive you are emitting from this same artifact.
 
-   **A sentence can carry more than one obligation, and only some of them may be duplicates.** Test each obligation on its own: emit the ones not already captured, drop only the ones that are. Discarding the whole sentence because part of it restates something is how a real rule disappears with no marker — measured on ADR-040, whose *"Mitigation: caching, `--all` runs are CI-gated (weekly) not per-PR; per-sidecar runs are on-demand"* was dropped entire because its caching clause was already captured from `## Decision`, taking an in-force scheduling policy with it. That policy then reached no surface at all, while the prose still stated it. Governance prose restates its own decisions constantly — `## Context` previews what `## Decision` states, `## Consequences` narrates it in the past tense, a `## Status` line summarises it. Restatement is the dominant source of directive bloat, and in the D2 calibration adding this one test cut leakage on the worst control from 11 to 4.  edikt-guard:allow
+   **A sentence can carry several obligations, only some duplicates.** Test each obligation: retain every one not already captured. A repeated storage constraint does not excuse dropping a new retention limit in the same sentence. When restatement supplies a qualification or referent, keep that information and its anchor on the existing rule.
 
 When two candidate sentences state the same obligation, keep the one that states it most completely — usually the `## Decision` phrasing — and, if the other supplies a referent or a qualification, add it as an ANOTHER ANCHOR on the same directive rather than as a second directive.
 
@@ -482,59 +496,49 @@ When two candidate sentences state the same obligation, keep the one that states
 - **Unattributed cross-artifact restatement.** A sentence restating another artifact's rule without citing it ("install.sh MUST stay bash", appearing in an ADR whose subject is something else). You cannot tell: you are forbidden from reading the other artifact, so from inside this one it is indistinguishable from an original rule. Dedup across artifacts is a compile-time job, not an extraction job.
 - **Aspirational obligation — a declared FUTURE TARGET rather than a rule in force now.** "Future schemas MUST follow the same pattern." "`edikt-shell` MUST end up empty or deleted." "install.sh MUST shrink to ~40 lines." It has the grammar of a rule and the force of an intention, and whether it binds today is genuinely a human's call.
 
-  **Key this on the CONTENT, never on the heading.** The test is: *is this obligation in force now, or does it describe a state the project intends to reach?* If a reader could be in violation of it today, it is a rule. If they could only be "not there yet", it is aspirational and gets `needs_review: true`.
-
-  A heading is a HINT, never the test. `## Consequences` raises suspicion; a target inside `## Decision` is no less aspirational for sitting there. This was measured: an artifact's Phase-3 target end-state under a heading like `### Phase 3 (v0.6.x target)` — inside the Decision section — was extracted as an unconditional standing obligation, while the identical content class under a literal `## Consequences` heading was flagged correctly. Same class, different heading, different outcome, because the rule was being read as being about the heading.
-
-  Tells that an obligation is a target, in the content itself: a version or milestone in the phrasing or the enclosing heading ("v0.6.x target", "Phase 3", "eventually", "future"); a state described as an END POINT of work in progress ("ends up", "shrinks to", "is deleted"); a subject that does not exist yet. Any of these, anywhere in the document, and it routes to review.
+  **Key this on CONTENT, never the heading.** Could a reader violate the obligation today, or only be "not there yet"? The latter gets `needs_review: true`, even inside `## Decision`. Target signals include a future milestone, an end point of unfinished work, or a subject not yet built. Preserve the source's modality; never turn an unbuilt capability into a present requirement. A mitigation or hedged consequence is not binding just because it names a concrete action.
 
 `needs_review: true` is a REVIEW FLAG, not a suppression: the directive still compiles and still binds. It marks the entry for a human to confirm or remove. Do not use it as a hedge on anything else — a directive you are merely unsure about is a directive you should either write properly or not write.
 
-**Which sections to read — historical guidance, now subordinate to Rule 0c.** The lists below record where directives have historically been found and where extraction has historically over-reached. Treat them as strong priors, not as a filter: Rule 0c decides. A `## Decision` sentence that restates something already captured is still not a directive, and a `## Consequences` sentence stating a genuine standing obligation routes to review rather than being dropped on sight.
+**Apply exclusions per sentence, never per section.** In `## Consequences`, `## Confirmation`, `## Context`, `## Why`, `## Rationale`, `## Considered Options`, `## Decision Drivers`, `## Background`, and their subheadings, use the same test as in `## Decision`: extract any in-force requirement, prohibition, constraint, or required check. Skip only content that explains why, narrates history, lists options, gives an example, states a tradeoff or outcome, or restates an already captured rule. A mixed sentence keeps its binding clauses; its explanatory clauses do not become new rules.
 
-- ADRs: `## Decision` and `## How to enforce` / `## Confirmation` (enforcement sub-sections only — not rationale paragraphs within them), plus any `## Amendment (YYYY-MM-DD)` section, plus any **scope-boundary heading** — a heading whose content states an explicit applicability limit or prohibition on where/how the decision may be used (e.g. `## Security boundary`, `## Boundary Statement`, `## Scope boundary`, `## Applicability`, `## Limitations`). Recognise this class by what the section DOES (states a standing "appropriate for X, not appropriate for Y" or "must not be used for Z" constraint), not by matching one exact heading string.
-- Invariants: `## Statement` / `## Rule` and `## Enforcement` / `## How to enforce`.
+Treat dated `## Amendment` sections exactly as `## Decision`, including the ref tail. Read scope-boundary sections whatever their heading; capture applicability limits as rules. Invariants and guidelines also require the whole-body sentence test. A requirement to provide a test, gate, or record field belongs in `directives[]` even when also represented in `reminders` or `verification`; those capped lists do not replace a rule.
 
-**Why `## Amendment` is in scope — do not remove it.** Until 2026-08-08, **every dated amendment to every accepted ADR in this corpus was inert.** INV-002 makes an accepted ADR immutable; ADR-051 designates a dated `## Amendment (YYYY-MM-DD)` section as the ONLY sanctioned way to add normative content to one. That heading was absent from this list. So the single channel the governance system provides for changing an accepted decision produced prose the compiler never read — a permitted mutation that could not become an enforceable directive, by construction, for every ADR, for as long as the mechanism had existed. Nothing reported it: the amendment was present, well-formed, and silently unextracted.
+For example, a decision that "The archive lives at `var/snapshots/`" fixes a location; "The archive might reduce support calls" is a hedge. Do not add these invented examples to the output. A standing rule under Consequences needs no flag just for its heading; use `needs_review` only for the residual classes above.
 
-Treat an amendment's content exactly as `## Decision` content, including the `(ref: ADR-NNN)` tail. Narrowing this list again re-inerts every amendment in the corpus at once.
-- Guidelines: **no heading restriction applies.** Walk the whole body — see "On invariants and guidelines specifically" below for the full rule. (Corrected 2026-08-10: this bullet previously said "any section whose heading contains 'rule', 'must', 'requirement', 'convention', or 'enforcement'," directly contradicting the later, more specific rule for guidelines. That contradiction is a suspected contributing cause of SPEC-010 phase 3's D-R4 finding — a guideline's own numbered procedural steps and a reference-mapping table went unextracted despite guidelines having no scope restriction. Two competing instructions in one prompt is not a smaller version of "no instruction" — a reader (human or model) resolving a contradiction can resolve it inconsistently per-section, which is a plausible mechanism for exactly the kind of partial, section-dependent miss D-R4 describes.)  edikt-guard:allow
+Explicit normative verbs (`MUST`, `MUST NOT`, `SHOULD`, `SHOULD NOT`, `NEVER`, `ALWAYS`, `DO NOT`) are signals, not prerequisites. Promote only binding declaratives that pass the force test above.
 
-**Why scope-boundary headings are in scope — do not remove them.** SPEC-010 phase 3's recall  edikt-guard:allow
-measurement (2026-08-09) found ADR-004's `## Security boundary` section — an explicit  edikt-guard:allow
-"appropriate for a personal single-user system... not appropriate for multi-user systems,
-regulated data, or any public API" constraint — silently unextracted, because the heading
-was in neither the allow-list above nor the deny-list below. This is the same defect shape
-as `## Amendment`: a heading carrying a genuine standing constraint, invisible to scope by
-omission rather than by a considered exclusion. Matched by what the section states, because
-enumerating every possible heading string a future ADR author might choose ("Boundary
-Statement" already exists in this corpus under a different exact wording than "Security
-boundary") would re-create the same gap under a new name.
-
-**NEVER extract from:** `## Context`, `## Why`, `## Rationale`, `## Considered Options`, `## Consequences` (Good / Bad / Neutral / Accepted trade-off), `## Decision Drivers`, `## Background`. These sections explain WHY a decision was made — they are not rules an LLM must follow. A sentence that would be a valid directive in `## Decision` is NOT a directive if it lives in `## Consequences`.
-
-> Exception scope: this rule governs `directives[]` only. The `prohibitions[]` array (Rule C below) DOES read `## Considered Options` for the narrow purpose of synthesising MUST NOT directives from rejected options' `Cons:` bullets. See `### prohibitions` below.
-
-**What to extract within allowed sections:** any sentence that encodes a constraint, prohibition, or requirement the codebase must satisfy. This includes:
-
-1. Sentences with explicit normative verbs: `MUST`, `MUST NOT`, `SHOULD`, `SHOULD NOT`, `NEVER`, `ALWAYS`, `DO NOT`.
-2. Present-tense declaratives that describe a design decision with architectural force — these carry implicit MUST semantics and MUST be promoted (see verb normalization below).
-
-**Do NOT extract** sentences that merely describe context, list options, give examples, or state tradeoffs — even if they use present tense.
+Rule C separately permits prohibition synthesis from rejected options' `Cons:` bullets; it does not turn option narrative into standing directives.
 
 For each extracted directive:
 
 - **`text`**: the directive sentence phrased for LLM enforcement in compiled governance, soft cap 500 chars (hard cap 2000 — see Length caps). Include a parenthetical reference tail: `(ref: ADR-NNN)`, `(ref: INV-NNN)`, or `(ref: <slug>)`. Rules:
-  - **Verb normalization is required.** If the prose uses present-tense declarative without an explicit normative verb (e.g., "Processing runs in a background goroutine"), the `text` MUST use `MUST` (e.g., "Processing MUST run in a background goroutine"). Every `source_excerpts[].quote` stays verbatim — only `text` is normalized.
-  - **NEVER soften.** If the prose says `MUST NOT`, `text` says `MUST NOT`. If the prose says `NEVER`, `text` says `NEVER`. Softening is always wrong; strengthening present-tense declaratives to `MUST` is correct.
-  - **Merge sentences that state ONE rule; never merge sentences that state two.** See Rule 0. A merged `text` states exactly the obligation its anchors state — no broader, no narrower.
-  - **NEVER paraphrase the substance.** Verb normalization and referent resolution (Rule 0a) are the only permitted rewrites. Do not rephrase, generalize, or add qualifications not present in the source. Resolving "the field" to "the `body_digest` field" is naming what the prose already named; rewriting "SHOULD" as "MUST", or adding a condition the prose does not state, is not.
+  - **Verb normalization is required for binding declaratives under Rule 0c.** If "Processing runs in a background goroutine" states the decision in force now, write "Processing MUST run in a background goroutine". Otherwise preserve its modality or route an aspirational target to review. Every `source_excerpts[].quote` stays verbatim — only `text` is normalized.
+  - **NEVER soften.** If the prose says `MUST NOT`, `text` says `MUST NOT`. If the prose says `NEVER`, `text` says `NEVER`. Softening is always wrong; `MUST` promotion applies only when Rule 0c permits it.
+  - **Merge sentences carrying one rule, including several related constraints of one subject under Rule 0; keep different obligations in separate rules.** A grouped `text` names every constraint its anchors state — no broader, no narrower.
+  - **NEVER paraphrase the substance.** Verb normalization and referent resolution (Rule 0a) are the only permitted rewrites. Do not rephrase, generalize, or add qualifications not present in the source. Resolving "the field" to "the `tenant_key` field" is naming what the prose already named; rewriting "SHOULD" as "MUST", or adding a condition the prose does not state, is not.
   - **Cross-reference integrity.** Any governance identifier you write in `text` *other than* the artifact's own `(ref: …)` tail — an inline `ADR-NNN`, `INV-NNN`, or guideline slug that names a **different** artifact — MUST appear verbatim in the source body you are extracting from. NEVER invent, guess, or "fix up" a cross-reference. If the prose names no such identifier, do not add one; keep the directive text otherwise intact. A fabricated cross-reference points the reader at a document that does not govern this rule and is worse than no reference.
   - **Rule D — modality preservation EXCEPTION.** Sentences whose source begins with a contingency prefix are EXEMPT from MUST promotion. The five recognised prefixes are: `Fallback:`, `Alternatively:`, `Optionally:`, `If <condition>` (the `If` followed by a clause that introduces a condition), and `As a fallback,`. For these, `text` uses `MAY` (or `SHOULD` only when the source explicitly says SHOULD). Example: source `Fallback: legacy emit MAY be used when migration is incomplete.` extracts as `Fallback: legacy emit MAY be used when migration is incomplete. (ref: ADR-NNN)` — never promoted to MUST. The verb-normalization rule above DOES NOT apply to contingency-prefixed sentences. This is the most-violated rule in the v0.5/v0.6 corpus; promoting a fallback sentence to MUST is a factual misread.
 - **`source_excerpts`**: an ARRAY, one entry per sentence this rule depends on — the rule sentence, plus any naming sentence (Rule 0b), plus any sentence that supplied a qualification you kept in `text`. Minimum one entry; a directive with zero anchors is ungrounded and the schema rejects it. Order them by `line_start`.
 - **`source_excerpts[].line_start`**: the 1-indexed line number in the parent `.md` where that anchor's source sentence begins.
 - **`source_excerpts[].line_end`**: the 1-indexed line number where that anchor's source sentence ends. Equals `line_start` for single-line anchors.
-- **`source_excerpts[].quote`**: the verbatim text from the parent file between `line_start` and `line_end`, byte-equal to the file's content (preserving inline backticks, em-dashes, smart quotes, trailing punctuation, and **markdown emphasis markers — the `*` and `**` around emphasised spans**). Used by `/edikt:doctor` for drift detection — when the live quote no longer matches the recorded quote, the sidecar is flagged as stale. **Byte-equal means a contiguous slice of the file's own lines: when the source sentence wraps across lines, the quote keeps the newline (`\n` inside a double-quoted YAML string) exactly where the file breaks — NEVER join wrapped lines into one long string, and NEVER strip list markers (`- `) or leading indentation that are part of the quoted lines.** A quote that "reads the same" but is not a byte slice of the file is a stale anchor from the moment it is written. **The list above is EXAMPLES, not the rule.** The rule is the byte slice; every item named is something a previous extraction dropped. MEASURED 2026-09-18, and it is why emphasis now appears in that list: an earlier prompt version was REJECTED on the frozen fixture set for exactly this. One artifact's line 90 read `the work that would earn the change is *defining a durable, clone-visible baseline*` and the extraction recorded it WITHOUT the asterisks — everything enumerated was preserved and the one thing not enumerated was dropped. The content gate quarantined the sidecar and all seventeen of its directive bodies went with it. If you find yourself deciding whether some markup "belongs" in the quote, you are retyping. Copy the bytes. The post-extraction gate checks every quote byte-for-byte at its recorded lines — a quote that matches only after whitespace normalisation is reported as `reconstructed, not copied` and you are re-dispatched with the fault. Slice the bytes; never retype them.
+- **`source_excerpts[].quote` — copied, never composed.** Pick a contiguous span of the document at the recorded line range and copy it verbatim, character for character. Preserve ALL characters inside that span: bold and italic markers, backticks, list numbers and bullets, link brackets, straight versus curly punctuation, case, indentation and spacing inside each line. Keep line breaks exactly where the document has them (`\n` inside a double-quoted YAML string). NEVER strip, repair, normalise, shorten or reflow the copied quote. If markup makes a quote awkward, choose a shorter exact span of the same line before copying; never edit the span. Keep every clause the rule depends on anchored (Rules 0 and 0b). YAML escaping encodes those same characters; it does not change them. The content gate compares the decoded quote byte-for-byte at its recorded lines; whitespace-only reconstruction also fails. Drift detection uses the quote to notice changed prose.
+
+Invented examples (literal document text and decoded quotes; never output these):
+
+````text
+Document: - **Parcel labels** retain *all digits*.
+Wrong:    - Parcel labels retain all digits.
+Right:    - **Parcel labels** retain *all digits*.
+
+Document: Save the `batch_key` unchanged.
+Wrong:    Save the batch_key unchanged.
+Right:    Save the `batch_key` unchanged.
+
+Document: Preserve the courier’s note.
+Wrong:    Preserve the courier's note.
+Right:    Preserve the courier’s note.
+````
 
 **Verb normalization example:**
 
@@ -549,9 +553,7 @@ Correct extraction:
       quote: "POST /sessions/:id/process returns 202 Accepted immediately."
 ```
 
-**Section exclusion example:** "Provider pattern (internal/stt/provider.go) allows swapping STT providers without architectural changes" appears in `## Consequences → Good`. It is NOT a directive — it describes an outcome, not a requirement. Do not extract it.
-
-If the artifact has zero directives in the allowed sections (rare — usually a roadmap-only ADR), emit `directives: []`. The empty list is valid per the schema; downstream tooling reports it as a warning, not an error.
+If the whole-artifact sentence test finds zero directives (rare — usually a roadmap-only ADR), emit `directives: []`. The empty list is valid per the schema; downstream tooling reports it as a warning, not an error.
 
 **YAML quoting discipline — strict. `text:` and `quote:` strings MUST be double-quoted whenever the content contains ANY of these characters:**
 
@@ -578,9 +580,9 @@ Inside double quotes, escape `"` as `\"` and `\` as `\\`. Single-quoted YAML str
 
 **Anchor self-check — do this for EVERY anchor before you Write.** It is one concrete comparison, not a feeling:
 
-> **The quote's FIRST LINE must be byte-identical to the file's `line_start` line, and the quote's LAST LINE must be byte-identical to the file's `line_end` line.**
+> **Compare EVERY character of the decoded quote with the selected contiguous span at `line_start`..`line_end`.** Its first character sits on `line_start`, its last on `line_end`. For whole-line spans, the first and last lines are byte-identical to the file's lines; a shorter same-line span must be an exact substring. Interior characters, spacing and newlines must match too.
 
-Check that pair for every anchor. It is the whole check, and it catches the failure that has produced every grounding error measured so far: an anchor whose quote is real, verbatim prose from the artifact, recorded ONE LINE OFF. Off-by-one is invisible to re-reading the quote (the text is right) and fatal to drift detection (the range points at prose that is not there).
+Check every anchor against those actual lines, not just whether the quote sounds right. An exact quote recorded ONE LINE OFF still fails: the range points at different prose.
 
 Multi-line quotes are where this happens, because a wrapped sentence makes it tempting to number from where the sentence *starts reading* rather than from where its first character sits. If you are unsure of a multi-line range, narrow the anchor to the single line you are certain of rather than guessing a range — one correct anchor beats a wider wrong one, and Rule 0 lets you add a second anchor for the rest.
 
@@ -599,7 +601,7 @@ Both produce the same downstream result: an anchor that reads as grounded to a h
 
 ADRs uniquely capture rejected alternatives in `## Considered Options`. The chosen option is governed by `## Decision`'s `directives[]`; the rejected options' content carries an implicit `MUST NOT` — without an explicit prohibition, an LLM may re-propose the rejected design.
 
-This is the ONE CASE where `## Considered Options` IS read by the extractor. (The "NEVER extract from `## Considered Options`" rule above governs the `directives[]` array — it does NOT apply to `prohibitions[]`.)
+Rule 0c tests in-force statements in `## Considered Options` sentence by sentence. Rule C alone permits synthesising prohibitions from rejected options, within the strict scope below.
 
 **Synthesis rules:**
 
@@ -668,13 +670,13 @@ reminders:
 
 ### `verification`
 
-Extract up to **5** verification checklist items from the same `## Confirmation` / `## Enforcement` sections as reminders, but focus on things that can be checked by grep, file inspection, or running an integration test.
+Extract up to **5** verification checklist items from `## Confirmation` / `## Enforcement` and confirmation outcomes anywhere under Rule 0c. Focus on checks by grep, file inspection, or running an integration test; an expected passing result stays here, never in a rule.
 
 Format each as: `"[ ] {what to check} (ref: {ID})"`
 
 Rules:
 - Each item must be specific enough to act on: name the file, endpoint, test, or command.
-- Skip items that require reading logic or understanding intent — those belong in directives, not verification.
+- Skip items that require reading logic or understanding intent; only an actual standing obligation belongs in directives. Never turn a confirmation outcome into a rule to bypass this limit or the cap.
 - **Rule 0a binds verification items.** Each is read on its own, as a checkbox. "[ ] The two schemas stay byte-identical" fails; "[ ] templates/schemas/gov-sidecar.v2.schema.json and its embedded Go copy stay byte-identical" passes.
 - If the confirmation section already phrases items as checkboxes or bullet points with integration test descriptions, use those verbatim (reformatted).
 - Cap at 5.
@@ -688,9 +690,7 @@ verification:
 
 ## What NOT to extract
 
-- **`## Consequences` / `## Good` / `## Bad` / `## Neutral` / `## Accepted trade-off`** — these describe outcomes, not rules. A sentence that would be a directive in `## Decision` is not a directive here. This is the most common extractor error: pulling outcome descriptions as directives.
-- **`## Context` / `## Why` / `## Rationale` / `## Decision Drivers` / `## Considered Options` / `## Background`** — these explain motivation, not requirements.
-- Rationale paragraphs embedded within allowed sections — if a sentence in `## Decision` explains why (not what), skip it.
+- Clutter in ANY section: rationale, history, examples, option lists, tradeoff narrative, outcome descriptions, and restatement of an already captured rule. Apply Rule 0c per sentence, including in Consequences and Confirmation; retain every in-force constraint or required check. Aspirational obligations still route to review as specified above.
 - Section headings — they organize the document but are not directives themselves.
 - Code blocks (```) — code samples illustrate behavior but the directive that constrains the code lives in the prose, not the snippet.
 - Frontmatter fields beyond `topic`/`path` resolution.
@@ -708,6 +708,8 @@ verification: []
 
 That is a YAML parse error and fails `gov compile` for the whole project. Before you Write, confirm the last line of your content is a YAML key or list item. If your turn was resumed mid-write, re-check the tail specifically — that is the case where the leak happens.
 
+**Before the Write — reasoning only.** Reconcile Rule 0's section map against the final rules after tightening: every binding statement still has a place, every grouped constraint is named, every supporting anchor remains. Check force under Rule 0c and keep aspirational targets flagged. Drop only clutter or captured restatement. Use the content already read; no extra tool call, output, existing sidecar or other artifact. Then check the unchanged length limits and perform the anchor self-check above.
+
 Write `<name>.edikt.yaml` and emit a single line as your final response:
 
 ```
@@ -718,9 +720,9 @@ Do not emit anything else. Not the sidecar contents, not a summary, not commenta
 
 ## On invariants and guidelines specifically
 
-- **Invariants** use `## Statement` / `## Rationale` / `## Enforcement` instead of `## Decision`. Extract from `## Statement` and `## Enforcement`. The `(ref: INV-NNN)` tail must use the invariant's ID.
+- **Invariants** use `## Statement` / `## Rationale` / `## Enforcement` instead of `## Decision`. Apply Rule 0c throughout, including requirements in Rationale. The `(ref: INV-NNN)` tail must use the invariant's ID.
 - **Invariants — absolute-quantifier reinforcement.** When an invariant's `## Statement` uses an absolute quantifier (`every`, `all`, `always`, `never`, `no …`, `without exception`), append `No exceptions.` to the directive `text`, immediately before the `(ref: INV-NNN)` tail — e.g. `"… MUST be tag-pinned. No exceptions. (ref: INV-NNN)"`. This is a deliberate anti-rationalization device: it stops an agent from inventing an edge case the invariant does not permit. Add it ONLY when the source statement is genuinely absolute — NEVER to a SHOULD-level, conditional, or contingency-prefixed (Rule D) rule. Every `source_excerpts[].quote` stays verbatim; only `text` carries the reinforcement.
-- **Guidelines** have no fixed structure. Walk the whole body and extract anything imperative. The `(ref: <slug>)` tail uses the filename slug (e.g., `guideline-error-handling`).
+- **Guidelines** have no fixed structure. Walk the whole body and extract every rule under Rule 0c, including binding declaratives without modal verbs. The `(ref: <slug>)` tail uses the filename slug (e.g., `guideline-error-handling`).
 - **Guidelines — preserve existing `reminders` and `verification` on resync.** Guidelines have no defined source heading for these fields (unlike ADRs/INVs which use `## Confirmation` / `## Enforcement`). When the target sidecar file already exists, READ IT FIRST and copy its current `reminders:` and `verification:` arrays verbatim into your output. Only emit `reminders: []` / `verification: []` when no prior sidecar exists OR the existing arrays were empty. **Never blank out non-empty `reminders`/`verification` on a guideline sidecar regeneration.** Rationale: prior to v0.6.0, guidelines could carry hand-authored items in their `[edikt:directives:start]` block; silent loss on regeneration (rc≤7 regression) cost real users 7+ reminders and 12+ verification items in their compiled `governance.md`. The migration tool preserves these on initial lift; the extractor must preserve them on every subsequent resync until guidelines get defined source headings of their own.
 
 ## Locked prompt — what you will not do

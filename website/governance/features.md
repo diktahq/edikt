@@ -70,7 +70,7 @@ features:
   quality-gates: false
 ```
 
-Setting `quality-gates: false` also disables the **stop-hook completion-claim detector** (v0.6.0). When enabled (the default), the stop hook scans each assistant message for completion phrases (`✓`, `Done!`, `All tests pass`, `Phase N complete`, …) and — if there's an in-progress plan phase — emits a non-blocking `systemMessage` suggesting `bin/edikt verify <plan-id> --phase <N>`. With the flag off, the detector stays silent. See [Gates](/governance/gates#completion-claim-detector) for details.
+Setting `quality-gates: false` also disables the **stop-hook completion-claim detector** (v0.6.0). When enabled (the default), the stop hook scans each assistant message for completion phrases (`✓`, `Done!`, `All tests pass`, `Phase N complete`, …) and — if there's an in-progress plan phase — emits a non-blocking `systemMessage` suggesting `bin/edikt verify <plan-id> --phase <N>`. With the flag off, the detector stays silent. See [Gates](/governance/gates#completion-claim-detector-v0-6-0) for details.
 
 ### evidence-gate — removed in v0.9.0
 

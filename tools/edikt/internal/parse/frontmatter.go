@@ -21,6 +21,7 @@ type Frontmatter struct {
 	Title        string `yaml:"title"`
 	Status       string `yaml:"status"`
 	Supersedes   string `yaml:"supersedes,omitempty"`
+	SupersededBy string `yaml:"superseded_by,omitempty"`
 	NoDirectives string `yaml:"no-directives,omitempty"`
 	// BoldStatus is read from the `**Status:** …` line in the body when
 	// frontmatter is absent (legacy INVs).
@@ -47,6 +48,11 @@ func LoadDocument(path string) (*Document, error) {
 	if err != nil {
 		return nil, fmt.Errorf("read %s: %w", path, err)
 	}
+	return LoadDocumentBytes(path, data)
+}
+
+// LoadDocumentBytes parses an immutable document without consulting disk.
+func LoadDocumentBytes(path string, data []byte) (*Document, error) {
 	body := normalizeLineEndings(string(data))
 
 	fm, err := parseFrontmatter(body)
@@ -124,7 +130,7 @@ func (d *Document) IsIncluded(kind string) bool {
 
 	switch kind {
 	case "adr":
-		if fmStatus == "accepted" {
+		if strings.HasPrefix(fmStatus, "accepted") {
 			return true
 		}
 		if fmStatus == "" && boldStatus == "accepted" {

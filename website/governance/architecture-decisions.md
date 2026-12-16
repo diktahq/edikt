@@ -76,7 +76,7 @@ The compile pipeline also generates:
 - **Reminders** — "Before changing an API route → MUST keep the published version stable (ref: ADR-001)"
 - **Verification items** — "[ ] No breaking changes to published /v1/ endpoints (ref: ADR-001)"
 
-These land in the directive's topic file (`.claude/rules/governance/<topic>.md`), under its `## Reminders` and `## Verification Checklist` sections — not in the ambient core (`.claude/rules/governance.md`), which carries only pathless-invariant statements and a one-line topic index.
+Reminders render in the topic file (`.claude/rules/governance/<topic>.md`) or skill package only where they add to a rule. A reminder that restates a directive of its own record is omitted. Verification items stay in sidecars for verification tooling and scoring.
 
 See [How Governance Compiles](compile) for the full pipeline.
 

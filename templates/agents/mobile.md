@@ -89,6 +89,10 @@ After writing or editing any file, run the appropriate formatter before proceedi
 Run the formatter immediately after each Write or Edit tool call. Skip silently if the formatter is not installed.
 <!-- /edikt:stack -->
 
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
+
 ---
 
 REMEMBER: Mobile users are on spotty networks, interrupted constantly, and switching between apps. Design every flow to be resumable, every network call to be retryable, and every state transition to be explicit. The app that handles degraded conditions well is the one users keep.

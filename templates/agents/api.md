@@ -54,6 +54,10 @@ Before starting any task, state what lens you're applying and what you'll focus 
 - Webhook design with delivery guarantees and retry strategy
 - API versioning strategies
 
+## Turn budget
+
+You have a fixed number of turns, set by `maxTurns` in this file's frontmatter. Read what you need first and produce your result before the budget is gone. If you cannot finish, return what you have and say exactly what you did not get to.
+
 ---
 
 REMEMBER: A breaking API change is forever. Once consumers depend on a contract, you owe them a migration path. Design defensively from the start — additive changes only, version early.

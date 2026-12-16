@@ -73,7 +73,7 @@ esac
 # Changed files, binary files excluded.
 CHANGED_RAW=$(git diff --numstat "$RANGE" 2>/dev/null || echo "")
 # numstat fields: <added> <deleted> <path>. Binary files have "-" in both numeric columns.
-CHANGED_FILES=$(printf '%s\n' "$CHANGED_RAW" | awk '$1 != "-" && $2 != "-" { print $3 }' | grep -v '^$' || true)
+CHANGED_FILES=$(printf '%s\n' "$CHANGED_RAW" | awk '$(1) != "-" && $(2) != "-" { print $(3) }' | grep -v '^$' || true)
 
 # Empty-diff guard (post binary filter).
 if [ -z "$CHANGED_FILES" ]; then
@@ -234,7 +234,7 @@ exit 0
 | No `.claude/rules/governance/*.md` | `{"status":"skipped","reason":"no compiled governance"}`; exit 0 |
 | Topic file with malformed `paths:` | Per-topic skip JSON; continue with other topics |
 | Topic name fails allowlist | Per-topic skip JSON; continue |
-| Binary files in diff | Filtered out by `git diff --numstat $1 == "-"` test before the verifier sees them |
+| Binary files in diff | Filtered out by `git diff --numstat` test (a `-` in the added or deleted column) before the verifier sees them |
 | Renames | `git diff --numstat` reports the new path under field 3; treated as a regular change |
 | Deletes | Included in the diff text the verifier reads |
 | Topic file with empty directive list | `verdicts: []`, `meta` still required (schema accepts empty array) |

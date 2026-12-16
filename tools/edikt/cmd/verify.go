@@ -213,6 +213,9 @@ func emitUnmeasured(w io.Writer, r *verify.Report) {
 	fmt.Fprintf(w, "\nUNMEASURED — %d of %d criteria did not measure anything:\n", len(un), r.Summary.Total)
 	for _, c := range un {
 		detail := oneLine(c.StderrExcerpt)
+		if c.Status == verify.StatusUnmeasuredNoTests {
+			detail = c.Status
+		}
 		if detail == "" {
 			detail = "subject not readable"
 		}
@@ -237,7 +240,7 @@ func emitProgress(w io.Writer, p verify.Phase, r verify.Result) {
 		mark = "x"
 	case verify.StatusTimeout:
 		mark = "T"
-	case verify.StatusUnmeasured, verify.StatusUnmeasuredNoCommand:
+	case verify.StatusUnmeasured, verify.StatusUnmeasuredNoCommand, verify.StatusUnmeasuredNoTests:
 		// Its own mark. Under "?" it was indistinguishable from a status this
 		// switch had never heard of, which is how a class that gates the phase
 		// read as a class nobody had classified.

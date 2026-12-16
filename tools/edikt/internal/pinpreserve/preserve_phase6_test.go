@@ -348,3 +348,47 @@ func TestDuplicateTextFixture_ValidatesToday(t *testing.T) {
 		})
 	}
 }
+
+// A unique destination is insufficient when multiple old entries point to it.
+// Neither approval may be applied, including when their pinned fields differ.
+func TestRegroupedEntriesWithholdAmbiguousPins(t *testing.T) {
+	for _, tc := range []struct {
+		name, second string
+	}{
+		{"duplicate", p6DupText},
+		{"normalized and exact", "A gate MUST refuse an unsigned payload. (ref: ADR-901)"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			first, second := p6Pinned(p6DupText), anchored(tc.second)
+			second.Enforcement = "deny"
+			before := &sidecar.Sidecar{
+				Directives:   []sidecar.Directive{first, second, p6Pinned(p6ControlText)},
+				Prohibitions: []sidecar.Prohibition{p6PinnedProhibition(p6DupText), tblProhibition(tc.second)},
+			}
+			path := tblAfter(t, &sidecar.Sidecar{
+				Directives:   []sidecar.Directive{anchored(p6DupText), anchored(p6ControlText)},
+				Prohibitions: []sidecar.Prohibition{tblProhibition(p6DupText)},
+			})
+			res, err := PreservePinned("ADR-901", before, nil, path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			got := tblLoad(t, path)
+			if p6carriesAPin(got.Directives[0]) || got.Directives[0].Enforcement != "" || got.Prohibitions[0].HumanApprovedAt != "" {
+				t.Fatalf("ambiguous pins attached to a regrouped rule: %+v", got)
+			}
+			if got.Directives[1].HumanApprovedAt != p6ApprovedAt || res.DirectivePins != 1 {
+				t.Fatalf("independent approval lost: %+v", got)
+			}
+			missing, err := MissingPins("ADR-901", before, nil, path)
+			if err != nil || len(missing) != 7 || len(res.Unrestorable) != 7 {
+				t.Fatalf("expected seven withheld fields at restore and verify: %+v, %+v, %v", res.Unrestorable, missing, err)
+			}
+			for _, pin := range missing {
+				if !strings.Contains(pin.Reason, "2 prior") {
+					t.Errorf("missing reason for ambiguity: %+v", pin)
+				}
+			}
+		})
+	}
+}
