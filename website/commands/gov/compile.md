@@ -331,7 +331,7 @@ Also checked in the same pass: superseded ADRs still referenced by an active spe
 
 ## Cross-reference validation
 
-Every directive that references an ADR or invariant (`ref: ADR-NNN`, `ref: INV-NNN`) is verified against the actual source file. If the referenced identifier doesn't exist in the source document, the reference is stripped — preventing fabricated cross-references from reaching the compiled output.
+Every directive that references an ADR or invariant (`ref: ADR-NNN`, `ref: INV-NNN`) is verified against the actual source file. If the referenced identifier doesn't exist in the source document, compile names the rule, the reference and the `:compile` command that extracts the document again, and asks whether to proceed anyway or abort.
 
 This also runs in `/edikt:gov:review` when scoring sidecars.
 

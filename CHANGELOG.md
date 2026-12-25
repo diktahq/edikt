@@ -1,5 +1,43 @@
 # edikt changelog
 
+## v1.0.1
+
+This release repairs the way from a decision to a compiled rule. In 1.0.0, `/edikt:gov:compile`
+was refused by edikt's own write guard, and `/edikt:adr:new` saved decisions under a name edikt
+could not find.
+
+### Upgrading from 1.0.0
+
+Update both parts. The commands in this release call a verb that the 1.0.0 binary does not have.
+
+- Update the binary with the 1.0.1 installer or Homebrew, then install and activate the 1.0.1 payload.
+- Check that `edikt version --binary` and `edikt version` both report 1.0.1. Start a fresh Claude Code session and run `/edikt:upgrade` in each project.
+
+### What changed
+
+- `/edikt:gov:compile` runs `edikt gov compile`, which writes the index, topic files and skills. Before, the command told Claude to write them by hand, and the write guard refused. If nothing was compiled, or the binary refuses, the command says so and stops. (`bd4280b6`, `91704573`)
+- `/edikt:adr:new` saves `ADR-NNN-{slug}.md` in the folder set in `paths.decisions`. Before, the file had no `ADR-` prefix, so the citation check failed and the next decision got the same number. `/edikt:invariant:new` now also uses the configured folder. (`be675078`)
+- A decision that replaces another one takes the old one out of force. `/edikt:adr:new` asks whether it replaces the old ADR, and marks that ADR `Superseded by ADR-NNN` once the new one is accepted. Before, both sets of rules were compiled. (`9132a659`)
+- `edikt gov compile` and `--check` name every record that still counts although an accepted record says it replaces it. They only report it. (`9132a659`)
+- Accepting a new ADR is no longer reported as body drift. The new verb `edikt sidecar record-acceptance` records the accepted text only when nothing but the status changed. Any other change is still reported. (`596e007b`)
+
+### Behaviour changes you can hit
+
+- `/edikt:gov:compile` now runs the `verify:` commands in your sidecars, as `edikt gov compile` always did, and reports the ones that fail. The first compile in a repository prints a notice and trusts it. Set `EDIKT_VERIFY_TRUST_MODE=block` to refuse those commands until you approve the repository with `--trust`, or pass `--skip-verify`.
+- `/edikt:adr:new` stops when it finds decisions saved under the old name, such as `001-one-rest-api.md`, and lists the new names. Rename them before you go on. (`2cbd0f35`)
+- The `--legacy` option of `/edikt:gov:compile` is gone.
+
+### What to do on upgrade
+
+- Rename decisions saved without the `ADR-` prefix. `/edikt:adr:new` prints the list. If one has a sidecar, rename that too and update its `path:`.
+- Run `/edikt:gov:compile`. If it prints `Replaced but still active`, change the status of each ADR it names to the one it shows, then compile again.
+- If a decision you accepted on 1.0.0 is reported as `body-drift`, run `edikt sidecar record-acceptance --path <file>`, then compile again. It refuses if more than the status changed.
+
+### Known limits
+
+- After a replacement, the new ADR's path scope still needs approval. Until then its topic's rules do not load by path. Run `/edikt:sidecar:approve`, then compile again.
+- The known limits of 1.0.0 still apply.
+
 ## v1.0.0
 
 ### Upgrading from 0.9.1

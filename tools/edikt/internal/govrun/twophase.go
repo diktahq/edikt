@@ -205,6 +205,11 @@ type TwoPhaseResult struct {
 	// this finds artifacts that AGREE without either owning the rule.
 	Restatements []contradiction.Restatement `json:"restatements,omitempty"`
 
+	// SupersededActive names every record that still compiles although an
+	// accepted record says it replaces it. Reported, never auto-resolved:
+	// changing the old record's status is an edit to the author's prose.
+	SupersededActive []SupersededActiveRec `json:"superseded_active,omitempty"`
+
 	// LosslessReport summarizes any post-extractor directives that
 	// went missing relative to MigrationPreserved.Directives. Per
 	// the OnLoss policy, a non-empty report may have failed the run.
@@ -779,6 +784,7 @@ func RunTwoPhase(opts TwoPhaseOptions, clk model.Clock) (*TwoPhaseResult, error)
 		active = append(active, p)
 	}
 	pairs = active
+	res.SupersededActive = findSupersededActive(pairs)
 
 	if opts.CheckOnly {
 		// Emit a verdict line even when no stale sidecars were found —
@@ -816,6 +822,7 @@ func RunTwoPhase(opts TwoPhaseOptions, clk model.Clock) (*TwoPhaseResult, error)
 			} else {
 				fmt.Fprint(opts.Stderr, contradiction.RestatementReport(res.Restatements))
 			}
+			fmt.Fprint(opts.Stderr, supersededActiveReport(res.SupersededActive))
 		}
 
 		// RENDER FRESHNESS (AC-2.9 / PC-8). Every check above asks whether the
@@ -1260,6 +1267,7 @@ func RunTwoPhase(opts TwoPhaseOptions, clk model.Clock) (*TwoPhaseResult, error)
 	} else {
 		fmt.Fprint(summaryOut, contradiction.RestatementReport(res.Restatements))
 	}
+	fmt.Fprint(summaryOut, supersededActiveReport(res.SupersededActive))
 	return res, nil
 }
 

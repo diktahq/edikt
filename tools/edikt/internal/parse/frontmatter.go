@@ -8,6 +8,7 @@ import (
 	"io/fs"
 	"os"
 	"path/filepath"
+	"regexp"
 	"strings"
 
 	"gopkg.in/yaml.v3"
@@ -227,6 +228,45 @@ func parseFrontmatter(body string) (Frontmatter, error) {
 		return fm, err
 	}
 	return fm, nil
+}
+
+// supersededIDRe matches a value that is one record id and nothing else.
+// "ADR-901 (the launcher clause)" is not one: a record that replaces only part
+// of another leaves the rest of it in force.
+var supersededIDRe = regexp.MustCompile(`^(?:ADR|INV|GL)(?:-[A-Z0-9]+)*-\d{3,}$`)
+
+// SupersededIDs returns the ids a document's frontmatter names under
+// `supersedes:`, written as one id, as several separated by commas, or as a
+// YAML list. It decodes that one key alone, because Frontmatter.Supersedes is a
+// string and rejects the list form.
+func SupersededIDs(data []byte) []string {
+	body := normalizeLineEndings(string(data))
+	if !strings.HasPrefix(body, "---\n") {
+		return nil
+	}
+	front, _, found := strings.Cut(body[len("---\n"):], "\n---\n")
+	if !found {
+		return nil
+	}
+	var fm struct {
+		Supersedes yaml.Node `yaml:"supersedes"`
+	}
+	if err := yaml.Unmarshal([]byte(front), &fm); err != nil {
+		return nil
+	}
+	values := []*yaml.Node{&fm.Supersedes}
+	if fm.Supersedes.Kind == yaml.SequenceNode {
+		values = fm.Supersedes.Content
+	}
+	var ids []string
+	for _, v := range values {
+		for _, id := range strings.Split(v.Value, ",") {
+			if id = strings.TrimSpace(id); supersededIDRe.MatchString(id) {
+				ids = append(ids, id)
+			}
+		}
+	}
+	return ids
 }
 
 // extractBoldStatus pulls a status value from the first 40 lines of the

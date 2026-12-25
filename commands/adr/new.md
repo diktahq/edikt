@@ -39,7 +39,7 @@ And stop.
 
 Read `.edikt/config.yaml`. Resolve paths from the `paths:` section:
 
-- Decisions: `paths.decisions` (default: `docs/architecture/decisions`)
+- Decisions: `paths.decisions` (default: `docs/architecture/decisions`), written `{decisions_path}` below
 
 ### 1a. Resolve Template (lookup chain)
 
@@ -76,6 +76,23 @@ Project templates always take precedence over edikt's built-in defaults — your
 
 ```bash
 ls {decisions_path}/*.md 2>/dev/null | sort
+```
+
+Then look for records under a name edikt cannot find. Earlier versions of this command saved `{NNN}-{slug}.md`:
+
+```bash
+ls {decisions_path} 2>/dev/null | grep -E '^[0-9]+-.*\.md$'
+```
+
+If this prints any file, stop before you write anything. edikt does not count these files, so the number at the top of this prompt may already be taken. List them all:
+
+```
+✗ {n} decision file(s) have a name edikt cannot find:
+    {old name}  →  ADR-{old name}
+
+Rename each one with `git mv`. If an .edikt.yaml sidecar sits beside it, rename that too and correct its `path:`.
+If an ADR file already has the number, give the old file a free one.
+Then run /edikt:adr:new again.
 ```
 
 The correct next ADR number is provided at the top of this prompt in the `<!-- edikt:live -->` block. Use it exactly — do not guess or count files yourself.
@@ -331,13 +348,14 @@ Run the capture gates BEFORE drafting the file. Burden of proof is on CAPTURE, n
 
 1. **Auto-reject screens** — if the candidate restates an upstream tool's docs/defaults, is derivable from code or tests, is living state that will rot, is scoped to one task, or exists to justify a change to a reviewer: refuse with the screen named. Suggest a commit message or spec provenance instead.
 2. **G0 — already captured**: search ADR/INV titles, compiled sidecar `signals`, and spec-SR provenance for the candidate's subject terms. On a hit, refuse: name the existing artifact.
+   One exception: the hit is an accepted ADR and this candidate decides the same question differently. That is a replacement, not a duplicate. Ask whether the new ADR replaces the old one as a whole, unless the user already said so. Only on a yes, continue and write its id under `supersedes:` in Step 5. Never decide this yourself: Step 6f takes the old ADR's rules out of force. If only part of the old ADR changes, leave `supersedes:` empty and tell the user the old ADR stays in force.
 3. **G2 — ADR test, ALL THREE required**: (a) a REAL rejected alternative existed — interview for it; if none can be named, this is a fact, not a decision: refuse. (b) expensive to reverse OR constrains future structure/dependencies/interfaces/data/security — this fills the required "Reversal cost" section. (c) re-litigation risk without the record.
 4. On G2 failure that still shows a default-with-exceptions shape, REDIRECT to `/edikt:guideline:new` naming the failed prong. On full failure, refuse (G4): a healthy session produces zero ADRs.
 5. The owner may override any verdict explicitly — state the overridden gate in the ADR's Context.
 
 ### 5. Write the ADR
 
-Create `{BASE}/decisions/{NNN}-{slug}.md`.
+Create `{decisions_path}/ADR-{NNN}-{slug}.md`.
 
 ```markdown
 ---
@@ -347,7 +365,7 @@ title: {Title}
 status: proposed
 decision-makers: [{git user.name}]
 created_at: {ISO8601 timestamp}
-supersedes:        # optional — ADR-NNN if replacing a previous decision
+supersedes:        # only what the user confirmed in Step 4g — ADR-NNN, or ADR-NNN, ADR-MMM on this line
 references:
   adrs: []
   invariants: []
@@ -452,7 +470,7 @@ It must never generate a section, add checklist items, edit a record or block th
 Step 4g is a judgment call made by this session; a session under pressure can talk itself past it. This step is not judgment — it is a grep against the file that was just written, and it REFUSES rather than warns.
 
 ```bash
-ADR_FILE="{BASE}/decisions/{NNN}-{slug}.md"
+ADR_FILE="{decisions_path}/ADR-{NNN}-{slug}.md"
 missing=()
 # Case-insensitive on the heading text, and a suffix after it is fine
 # (`## Reversal Cost (REQUIRED — GL-001 G2)` is the shipped template's form).
@@ -531,6 +549,19 @@ Then dispatch the `sidecar-extractor` agent for the single planned item (A2), `e
 
 **Step 6d — flip status, only on 6c's verify exiting 0.** Edit the ADR's frontmatter `status:` and the body's `**Status:**` line from `proposed` to `status: accepted` and `**Status:** accepted`, in that one edit, only after `phasea verify` for this artifact's plan returned exit 0 with the receipt on disk. Any other outcome (1, 2, 3, 5, 6, 7) leaves the artifact `proposed` and reports per compile.md's table — never retried automatically, never accepted anyway.
 
+**Step 6e — record the acceptance.** The rules were extracted from the text before 6d changed it. Tell compile that only the status changed:
+
+```bash
+EDIKT_INVOKER=/edikt:adr:new edikt sidecar record-acceptance --path {decisions_path}/ADR-{NNN}-{slug}.md
+```
+
+On a non-zero exit, show its message and continue: the ADR stays accepted, and the next compile reports it as `body-drift`. Never edit `body_digest` by hand.
+
+**Step 6f — mark what it replaces, only after 6d accepted the new ADR.** Skip this step when `supersedes:` is empty. A replaced ADR stays in force until its own status says otherwise. For each ADR that `supersedes:` names, edit its file in `{decisions_path}`:
+
+- If it is accepted, change its status to `Superseded by ADR-{NNN}` wherever the file states it: the frontmatter `status:`, the `**Status:**` line, the line under `## Status`. Change nothing else in the file; this is the one edit an accepted ADR allows. Leave its sidecar alone, compile skips it.
+- If it has any other status, leave it as it is and tell the user.
+
 ### 7. Run the verify gate
 
 After both the `.md` and the `.edikt.yaml` are on disk, run the completion-evidence gate:
@@ -550,18 +581,19 @@ Sample warning shape:
 ⚠ ADR-{NNN} created, but {failing_n} of {total} verify(s) failed:
   directive[0]: exit=1 — `! rg -P 'pattern' src/` matched lines
 Fix the directive prose, edit the sidecar's verify: line, or remove it.
-The artifact is on disk at {BASE}/decisions/{NNN}-{slug}.md.
+The artifact is on disk at {decisions_path}/ADR-{NNN}-{slug}.md.
 ```
 
 ### 8. Confirm
 
 ```
-✅ ADR created: {BASE}/decisions/{NNN}-{slug}.md
-✅ Sidecar written: {BASE}/decisions/{NNN}-{slug}.edikt.yaml
+✅ ADR created: {decisions_path}/ADR-{NNN}-{slug}.md
+✅ Sidecar written: {decisions_path}/ADR-{NNN}-{slug}.edikt.yaml
 ✅ Verify: {n} of {m} passed.   (or)   ⚠ Verify: {failing_n} of {m} failed — see above.
 
   ADR-{NNN}: {Title}
   Status: accepted (passed the Step 6 acceptance gate — audit-cite, governance-auditor, and phasea verify all held)
+  {If supersedes}: Replaces ADR-{MMM}: its status is now "Superseded by ADR-{NNN}", and its rules go at the next compile
 
   To refine the directives:
   - Edit the sidecar's directives[] directly to add, edit, or remove rules

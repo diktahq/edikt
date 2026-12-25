@@ -51,7 +51,7 @@ And stop.
 
 Read `.edikt/config.yaml`. Resolve paths from the `paths:` section:
 
-- Invariants: `paths.invariants` (default: `docs/architecture/invariants`)
+- Invariants: `paths.invariants` (default: `docs/architecture/invariants`), written `{invariants_path}` below
 
 ### 1a. Resolve Template (lookup chain)
 
@@ -90,7 +90,7 @@ Project templates always take precedence over edikt's built-in defaults — your
 ### 2. Load Existing Invariants
 
 ```bash
-ls {BASE}/invariants/*.md 2>/dev/null | sort
+ls {invariants_path}/*.md 2>/dev/null | sort
 ```
 
 The correct next INV number is provided at the top of this prompt in the `<!-- edikt:live -->` block. Use it exactly — do not guess or count files yourself.
@@ -315,7 +315,7 @@ Run the capture gates BEFORE drafting. Burden of proof is on CAPTURE.
 
 ### 5. Write the Invariant
 
-Create `{BASE}/invariants/INV-{NNN}-{slug}.md`:
+Create `{invariants_path}/INV-{NNN}-{slug}.md`:
 
 ```markdown
 ---
@@ -388,7 +388,7 @@ REMEMBER: An invariant is a HARD CONSTRAINT where violation causes real harm. If
 Step 4g is a judgment call made by this session; this step is not. It is a grep against the file just written, and it REFUSES rather than warns.
 
 ```bash
-INV_FILE="{BASE}/invariants/INV-{NNN}-{slug}.md"
+INV_FILE="{invariants_path}/INV-{NNN}-{slug}.md"
 missing=()
 grep -q '^## Falsifiable by' "$INV_FILE" || missing+=("Falsifiable by")
 if [ "${#missing[@]}" -gt 0 ]; then
@@ -431,8 +431,8 @@ This walks the sidecar's `directives[].verify` and `verification[].verify` and r
 ### 8. Confirm
 
 ```
-✅ Invariant Record captured: {BASE}/invariants/INV-{NNN}-{slug}.md
-✅ Sidecar written: {BASE}/invariants/INV-{NNN}-{slug}.edikt.yaml
+✅ Invariant Record captured: {invariants_path}/INV-{NNN}-{slug}.md
+✅ Sidecar written: {invariants_path}/INV-{NNN}-{slug}.edikt.yaml
 ✅ Verify: {n} of {m} passed.   (or)   ⚠ Verify: {failing_n} of {m} failed — see above.
 
   INV-{NNN}: {Title}

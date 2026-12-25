@@ -27,7 +27,9 @@ edikt opens a structured conversation to work through the decision:
 - Why was this chosen?
 - What are the consequences?
 
-Creates: `docs/architecture/decisions/{NNN}-use-postgres-for-persistence.md`
+Creates: `docs/architecture/decisions/ADR-{NNN}-use-postgres-for-persistence.md`
+
+Earlier versions saved `{NNN}-….md`, a name edikt cannot find. If the folder still holds such files, the command stops, lists them and gives each one's new name.
 
 ### No argument — extract from conversation
 
@@ -132,7 +134,7 @@ The artifact is **never auto-deleted** on verify failure — you need the file o
 
 Once an ADR is accepted, its content — context, decision, and consequences — must never be edited. This is a hard governance rule, compiled into directives.
 
-When a decision changes, create a new ADR that supersedes the old one. The old ADR's status is updated to `Superseded by ADR-NNN` — the only permitted mutation after acceptance. Draft ADRs may be freely edited before acceptance.
+When a decision changes, create a new ADR that supersedes the old one. The old ADR's status is updated to `Superseded by ADR-NNN` — the only permitted mutation after acceptance. `/edikt:adr:new` asks whether the new ADR replaces the old one, and updates that status once the new ADR is accepted. If a replaced ADR still counts, `/edikt:gov:compile` names it. Draft ADRs may be freely edited before acceptance.
 
 ## What's next
 

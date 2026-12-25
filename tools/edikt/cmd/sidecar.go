@@ -28,6 +28,7 @@ var sidecarCmd = &cobra.Command{
 Currently available:
   add-manual-directive   Append a user-authored directive to an existing sidecar
   diff                   Structural-equivalence comparator for golden fixtures
+  record-acceptance      Tell compile that accepting an ADR changed only its status
 `,
 	Args: cobra.NoArgs,
 	RunE: func(cmd *cobra.Command, args []string) error {

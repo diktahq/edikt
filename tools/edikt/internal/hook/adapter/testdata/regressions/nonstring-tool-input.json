@@ -1,0 +1,1 @@
+{"hook_event_name":"PreToolUse","tool_input":{"file_path":12345,"nested":[null,true,{"a":"b"}]}}

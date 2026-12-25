@@ -263,7 +263,7 @@ done
 ```
 
 - `[ok] Reference templates installed ({n}/6)` if all six are present.
-- `[!!] Reference templates incomplete ({n}/6 found) — run curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash to reinstall` if any are missing.
+- `[!!] Reference templates incomplete ({n}/6 found) — run curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.1/install.sh | bash to reinstall` if any are missing.
 
 **Compiled governance:**
 - Read the render manifest at `.claude/rules/governance/manifest.yaml`. It is the enumeration of what compile produced; the five checks below are asked of THAT set, not of a directory listing.
@@ -278,7 +278,7 @@ done
 - **Compile schema version check.** The current schema is `COMPILE_SCHEMA_VERSION = 3`, declared at the top of `commands/gov/compile.md`. For generated `governance.md`:
   - Read `compile_schema_version` from YAML frontmatter.
   - If `< 3`: `[!!] Governance compiled with schema v{n} (current: v3) — run /edikt:gov:compile to regenerate`
-  - If `> 3`: `[!!] Governance compiled with schema v{n} — installed edikt only supports v3. Upgrade edikt: curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash`
+  - If `> 3`: `[!!] Governance compiled with schema v{n} — installed edikt only supports v3. Upgrade edikt: curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.1/install.sh | bash`
   - If equal: no output (covered by the `[ok]` line above)
   - Note: `compiled_by` and `compiled_at` HTML comments are informational only. NEVER check them programmatically or use them to determine staleness.
 - For each topic file in `governance/`, check `paths:` frontmatter exists:
@@ -600,8 +600,8 @@ fi
 printf 'BIN_CHECK=%s\n' "$BIN_CHECK"
 ```
 - `[ok] edikt binary is not older than the active payload` if `BIN_CHECK=ok`
-- `[!!] no edikt binary found (looked for .edikt/bin/edikt, then PATH) — install it: brew install edikt for Homebrew, otherwise curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash` if `BIN_CHECK=missing`
-- `[!!] edikt binary is older than the installed payload — upgrade the binary: brew upgrade edikt for a Homebrew install, otherwise re-run the installer (curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash). Check which edikt comes first on PATH: ~/.edikt/bin/edikt, linked from ~/.local/bin, shadows Homebrew's` if `BIN_CHECK=older` (exit 10)
+- `[!!] no edikt binary found (looked for .edikt/bin/edikt, then PATH) — install it: brew install edikt for Homebrew, otherwise curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.1/install.sh | bash` if `BIN_CHECK=missing`
+- `[!!] edikt binary is older than the installed payload — upgrade the binary: brew upgrade edikt for a Homebrew install, otherwise re-run the installer (curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.1/install.sh | bash). Check which edikt comes first on PATH: ~/.edikt/bin/edikt, linked from ~/.local/bin, shadows Homebrew's` if `BIN_CHECK=older` (exit 10)
 - `[!!] could not check the edikt binary against the payload (version --check exited {BIN_RC}) — it may be too old to know --check; if so, upgrade it as above` for any other `BIN_CHECK=unchecked:{BIN_RC}`
 - `[ok] edikt {PROJECT} (installed: {INSTALLED})` if versions match
 - `[!!] project on edikt {PROJECT}, installed is {INSTALLED} — run /edikt:upgrade` if they differ

@@ -15,6 +15,8 @@ tier_2_dependency_2: edikt phasea restore
 on_absent_2: refuse-and-direct-user
 tier_2_dependency_3: edikt phasea verify
 on_absent_3: refuse-and-direct-user
+tier_2_dependency_4: edikt gov compile
+on_absent_4: refuse-and-direct-user
 ---
 
 # edikt:gov:compile
@@ -51,7 +53,7 @@ CRITICAL: NEVER write governance files that contain contradictions — detect an
 - `--dry-run` — alias for `--check`. Use the flag that matches your mental model.
 - `--json` — output structured JSON (see Reference). In two-phase mode emits a single object with `phase_a` and `phase_b` summaries; `phase_b` is **always** a populated object, never `null` (Claude Code consumers rely on this contract).
 - `--no-wait` — fail fast instead of blocking on a held `compile.lock`.
-- `--legacy` — **DEPRECATED (v0.7.0 removal).** Force the legacy in-body sentinel compile path even when sidecars exist. Preserved for the v0.5.x→v0.6.0 transition window only. Refuses to clobber when zero directives are resolved (defense against accidental wipe of curated `governance.md`).
+- `--skip-verify` — do not run the sidecars' `verify:` commands after the files are written.
 
 All paths are resolved dynamically from `.edikt/config.yaml`. Defaults are never hardcoded at the dispatcher — projects with customized `paths.decisions`, `paths.invariants`, or `paths.guidelines` work correctly.
 
@@ -85,7 +87,7 @@ All paths are resolved dynamically from `.edikt/config.yaml`. Defaults are never
 
 0b. If `--json` is in `$ARGUMENTS`, output only the JSON format at the end — no progress indicators, no emoji, no prose.
 
-1. Display progress: `Step 1/5: Reading source documents...`
+1. Display progress: `Step 1/4: Reading source documents...`
 
 1b. The version stamped into `compiled_by` is what `edikt version` reports — the active binary's own version, resolved by the launcher. A `.edikt/config.yaml` pin that disagrees with it is `edikt doctor`'s finding ("the pin is AHEAD/BEHIND the active version"), not this command's; compile stamps what ran.
 
@@ -96,19 +98,19 @@ All paths are resolved dynamically from `.edikt/config.yaml`. Defaults are never
    - **Invariants:** include if `status: active` or no status (backwards compatibility). Skip `status: revoked`.
    - **Guidelines:** include all `.md` files from the guidelines directory. No status filtering. Each filename (without `.md`) becomes the section label.
 
-4. Display progress: `Step 2/5: Checking for contradictions...`
+4. Display progress: `Step 2/4: Checking for contradictions...`
 
 5. Detect contradictions between accepted ADRs: direct contradictions ("use X" vs "never use X"), scope conflicts, approach conflicts. Use the Contradiction Detection examples in the Reference section as a guide for how to report them.
 
 6. Also check: superseded ADRs still referenced by active specs or plans; invariants that conflict with accepted ADRs; guidelines that conflict with ADRs or invariants. Conflicts between guidelines and invariants are errors (invariants always win). Conflicts between guidelines and ADRs are warnings.
 
-7. If `--check` flag: report all contradictions and conflicts, then output the Check Output Format from the Reference section and stop (don't write).
+7. If `--check` flag: report all contradictions and conflicts, then run `EDIKT_INVOKER=/edikt:gov:compile edikt gov compile --check` (with `--json`, `--no-wait` or `--trust` when the user gave it), show its output and exit code as they are, and stop. The Check Output Format in the Reference section explains the output.
 
 8. If contradictions found and not `--check`: report them and ask user to proceed anyway or abort.
 
 ### Extract Directives
 
-9. Display progress: `Step 3/5: Grouping directives by topic...`
+9. Display progress: `Step 3/4: Reading sidecars...`
 
 10. For each source document (ADR, invariant, guideline), look for its co-located sidecar: `{same_dir}/{basename}.edikt.yaml`. sidecars are the authoritative source — `gov:compile` MUST read sidecars only. A legacy in-body block is never an input: step 0a refuses the compile while one is present.
 
@@ -318,7 +320,7 @@ Do NOT partial-write `governance.md` on an incomplete input set.
 
 ### Validate Cross-References
 
-12b. For every extracted directive that references a specific invariant ID (INV-NNN), ADR ID (ADR-NNN), or other named artifact — verify the reference exists in the source document. Read the source file and confirm the referenced identifier appears in it. If it does not appear, strip the fabricated reference from the directive (keep the directive text if it's otherwise accurate). Never include a cross-reference that hasn't been confirmed in the actual source file.
+12b. For every extracted directive that references a specific invariant ID (INV-NNN), ADR ID (ADR-NNN), or other named artifact — verify the reference exists in the source document. Read the source file and confirm the referenced identifier appears in it. If it does not appear, the reference is fabricated, and `edikt gov compile` would write it out as it stands in the sidecar. Handle it like a contradiction (step 8): name the directive, the reference and the per-artifact `:compile` command that extracts the document again, and ask the user to proceed anyway or abort. Never include a cross-reference that hasn't been confirmed in the actual source file without that answer.
 
 ### Directive-Quality Pass
 
@@ -420,7 +422,7 @@ The subcommand handles atomicity (tmp + rename), corrupt-history recovery (warn 
 
 If exit is non-zero (scenario 2), the overall compile command MUST exit non-zero and MUST NOT proceed to write governance output.
 
-If exit is 0, continue to step 13 (group by topic).
+If exit is 0, continue to step 13.
 
 **`.gitignore` management:**
 
@@ -432,113 +434,46 @@ EDIKT_INVOKER=/edikt:gov:compile edikt gov gitignore-bootstrap --project-root "$
 
 **`.gitignore` note:** The helper checks for both `.edikt/state/` (with trailing slash) and `.edikt/state` (without) before appending, to avoid duplicates under trailing-slash normalization variants. If the file is absent, it is created. If the entry is already present in any recognized form, the file is left unchanged. Exit code is the contract — output is informational.
 
-### Group by Topic
+### Write the Governance Files
 
-13. Analyze all **effective_rules** across all source documents (computed in step 11 via the three-list merge formula) and group them by topic. A topic is a domain area — caching, database, multi-tenancy, authentication, file storage, architecture (cross-cutting), etc.
+13. Display progress: `Step 4/4: Writing governance files...`
 
-    Grouping rules:
-    - Effective rules from different sources about the same domain go into the same topic file
-    - Each rule keeps its source reference (`ref: ADR-NNN, §Eviction`) whether it originated from `directives:` or `manual_directives:` — readers of governance.md cannot tell which list a rule came from, only which source document it references
-    - If a rule doesn't fit an obvious topic, group it under `architecture.md` (cross-cutting)
-    - Invariants are special — their effective rules go into `governance.md` (the index), not into topic files
-    - Across source documents: if the same rule string appears in multiple effective sets, de-duplicate by exact string match. Keep the first occurrence's source reference.
+    `edikt gov compile` groups the rules by topic, works out their paths and writes every file. Run it:
 
-13a. **Topic and signals come from the sidecar.** Under v0.6.0+, `topic` and `signals[]` live on the sidecar — they are written by the `sidecar-extractor` agent when the sidecar is generated or resynced (Phase A of `edikt gov compile`, dispatched by per-artifact `:compile` commands). The slash command MUST NOT write back to the parent `.md`; edikt does not mutate user-authored prose. If a sidecar is missing `topic`, the resolution is to regenerate the sidecar (`/edikt:adr:compile <id>` or similar), not to edit the prose.
-
-### Derive Path Patterns
-
-14. Display progress: `Step 4/5: Scanning codebase for path patterns...`
-
-15. For each topic file, determine the `paths:` frontmatter:
-    - **If pinned in the sidecar:** use the author's paths verbatim
-    - **If not pinned:** scan the project directory structure to find where code related to this topic lives. Generate glob patterns matching those locations.
-    - Use the `paths:` YAML list format (one glob per line)
-
-16. For each topic file, determine the `scope:` metadata carried in its frontmatter:
-    - **If specified in the sidecar:** use the author's scopes
-    - **If not specified:** derive from content — architecture/cross-cutting decisions get `[planning, design, review]`, implementation-specific rules get `[implementation]`
-
-### Write Output
-
-17. Display progress: `Step 5/5: Writing governance files...`
-
-18. Write topic rule files to `.claude/rules/governance/`:
-
-    Each file follows this format:
-    ```markdown
-    ---
-    paths:
-      - "**/*.go"
-      - "**/adapters/postgres/**"
-    compile_schema_version: 3
-    ---
-    <!-- edikt:compiled — generated by /edikt:gov:compile, do not edit manually -->
-    <!-- topic: {topic name} -->
-    <!-- sources: {list of source documents that contributed} -->
-    <!-- compiled_by: edikt v{edikt_version} -->
-
-    # {Topic Name}
-
-    - {directive} (ref: {source})
-    - {directive} (ref: {source})
+    ```bash
+    EDIKT_INVOKER=/edikt:gov:compile edikt gov compile
     ```
 
-19. Write the governance index to `.claude/rules/governance.md`:
+    Add `--no-wait`, `--trust`, `--skip-verify` or `--json` when the user gave it.
 
-    ```markdown
-    ---
-    paths: "**/*"
-    compile_schema_version: 3
-    ---
-    <!-- edikt:compiled — generated by /edikt:gov:compile, do not edit manually -->
-    <!-- compiled_by: edikt v{edikt_version} -->
+    NEVER write, edit or repair a file under `.claude/rules/` or `.claude/skills/edikt-*/` yourself, and never write to a source document. The program rebuilds each governance file whole, and the PreToolUse guard refuses a write by hand. To change a rule, change its source document, then compile again.
 
-    # Governance Directives
+14. Act on the exit code:
 
-    Follow these directives in every file you write or edit.
+    | Exit | Meaning | What you do |
+    |---|---|---|
+    | 0, with `no governance .md or .edikt.yaml sidecars found` | nothing was compiled: the folders in `paths.*` are empty or wrong | show the message with its folders, say that nothing was compiled, and stop. Do not log the event or print the summary |
+    | 0 | the governance files are up to date | show the output, including any notice about `verify:` commands and any conflict it reports, then go on |
+    | 1, with `await tier-1 extraction` | step 12 missed a stale or missing sidecar; the message names a new plan | read that plan as step A1 says, do steps A2 to A4 with it, then run this step again. If the same message comes back, stop and show it. In headless mode, stop as step 12 says |
+    | any other | the program refused or failed | show its message as it is, say that the compile did not succeed, and stop. Do not log the event or print the summary |
 
-    ## Non-Negotiable Constraints
+    With `--json`, the program's stdout is this command's whole output.
 
-    These are invariants. Violation is never acceptable.
+    If the output has `Replaced but still active`, repeat those lines in the summary, with the status each line asks for. Changing that status is up to the user, not to this command.
 
-    - {invariant directive} (ref: INV-NNN)
-
-    ## Topics
-
-    Everything else is scoped. Each line says when a task needs that topic, and
-    where to read it.
-
-    - **{topic}** — {approved registry description, else the record-derived label}
-      Before you plan, create or edit anything under `{pattern or root}`, read `.claude/rules/governance/{topic}.md`.
-    ```
-
-    A skill-only topic's route is: `Before you plan or change anything this covers, load the edikt-<topic> skill (.claude/skills/edikt-<topic>/SKILL.md); this topic has no rules file.` Render the skill name and path in backticks.
-
-    Close the index with: "Scoped rules load when you read a file they cover; each line above says what to read before that."
-
-    Never render a routing table here or invent a registry description. An unapproved topic uses `Rules from <ids>: <title>`: active record ids sorted lexically and joined by `, `, then the first record's frontmatter title or first `# ` heading, keeping its id prefix as written. Ignore queued drafts; compile still reports the pending approval count.
-
-    **A description is capped at 160 characters** (`topicregistry.MaxDescriptionChars`,
-    and `maxLength` in `topic-registry.v1.schema.json`). Over-length is refused with
-    `error: description is N chars (max 160)`. The cap is not stylistic: every approved
-    description renders into the ambient topic index, which loads on **every** edit in
-    every session, and 160 characters is roughly the 25-token per-topic budget that
-    index is priced at. A description that needs more room is usually a topic that
-    should be split.
-
-20. If any single topic file exceeds 100 directives, warn:
+15. If a topic file now holds more than 100 directives, warn:
     ```
     ⚠ {topic}.md has {count} directives. Large rule files may dilute compliance.
       Consider splitting into subtopics or running /edikt:gov:review to tighten language.
     ```
 
-22. Log the compilation event:
+16. Log the compilation event. Take the counts from the header of `.claude/rules/governance.md`, never from memory: `<!-- source: … -->` has them by kind, `<!-- directives: … -->` has the total and the topics:
     ```bash
     edikt hook event --type compile \
       --data '{"adrs_compiled":{n},"invariants_compiled":{m},"guidelines_compiled":{g},"topics":{t},"total_directives":{total},"sidecar_coverage":"{pct}%"}'
     ```
 
-23. Output the compilation summary with reverse source map:
+17. Output the compilation summary with reverse source map. The counts are those of step 16, and each topic file names its documents on its `sources:` line:
     ```
     ✅ Governance compiled
 
@@ -564,11 +499,11 @@ EDIKT_INVOKER=/edikt:gov:compile edikt gov gitignore-bootstrap --project-root "$
       Next: Run /edikt:gov:review to review directive language quality.
     ```
 
-24. This command should be suggested (not auto-run) after `/edikt:adr:new` or `/edikt:invariant:new` creates or modifies a document. Add to those commands' output: `Run /edikt:gov:compile to compile the sidecars into governance.`
+18. This command should be suggested (not auto-run) after `/edikt:adr:new` or `/edikt:invariant:new` creates or modifies a document. Add to those commands' output: `Run /edikt:gov:compile to compile the sidecars into governance.`
 
 ---
 
-REMEMBER: NEVER write governance files with contradictions. Invariants go in the index (governance.md), not topic files — they are always loaded. Topic files contain domain-specific directives grouped from all sources. The ADRs and source documents are the source of truth — compiled output is the enforcement format, never hand-edit it.
+REMEMBER: NEVER compile over a contradiction the user has not decided, and NEVER write a governance file yourself: `edikt gov compile` writes them all. Invariants go in the index (governance.md), not topic files — they are always loaded. Topic files contain domain-specific directives grouped from all sources. The ADRs and source documents are the source of truth — compiled output is the enforcement format, never hand-edit it.
 
 ## Reference
 
@@ -579,6 +514,56 @@ REMEMBER: NEVER write governance files with contradictions. Invariants go in the
 | `paths.decisions` | `docs/architecture/decisions` |
 | `paths.invariants` | `docs/architecture/invariants` |
 | `paths.guidelines` | `docs/guidelines` |
+
+### What `edikt gov compile` Writes
+
+These are samples for reading its output, not templates to fill in.
+
+A topic file, `.claude/rules/governance/{topic}.md`:
+
+```markdown
+---
+paths:
+  - "**/adapters/postgres/**"
+compile_schema_version: 3
+_fingerprint: "{sha256}"
+---
+<!-- edikt:compiled — generated by gov-compile, do not edit manually -->
+<!-- topic: {topic} -->
+<!-- scope: {n} glob(s) from {m} source(s) -->
+<!-- sources: ADR-NNN, INV-NNN -->
+<!-- compiled_by: gov-compile v{edikt_version} -->
+
+# {Topic}
+
+- {directive} (ref: ADR-NNN)
+```
+
+The index, `.claude/rules/governance.md`:
+
+```markdown
+---
+paths: "**/*"
+compile_schema_version: 3
+---
+<!-- edikt:compiled — generated by gov-compile, do not edit manually -->
+<!-- source: {n} ADRs, {m} invariants, {g} guidelines compiled; {r} retired artifacts excluded -->
+<!-- compiled_by: gov-compile v{edikt_version} -->
+<!-- directives: {total} across {t} topics -->
+
+# Governance
+
+## Non-Negotiable Constraints
+
+- {invariant directive} (ref: INV-NNN)
+
+## Topics
+
+- **{topic}** — {approved registry description, else `Rules from <ids>: <title>`}
+  Before you plan, create or edit anything under `{pattern or root}`, read `.claude/rules/governance/{topic}.md`.
+```
+
+A topic without paths has no rules file; its line in the index names the skill to load instead. Never render a routing table here or invent a registry description: an unapproved topic keeps the label above, and `/edikt:sidecar:approve` is where a description gets approved.
 
 ### Contradiction Detection Examples
 
@@ -647,19 +632,6 @@ In `--check --json` mode, `phase_b.ran` is `false` (the merge is skipped). Over 
 
 On error, `status: "error"` and `error: "<message>"` are set; `phase_a`/`phase_b` remain populated with whatever state was reached.
 
-### JSON Output Format (legacy mode, `--legacy`)
-
-```json
-{
-  "status": "success",
-  "topics": [{"name": "cache", "file": "governance/cache.md", "directives": 12, "sources": ["ADR-NNN", "guideline-database.md"]}],
-  "invariants": [{"id": "INV-NNN", "directive": "..."}],
-  "sentinel_coverage": {"with": 5, "total": 7, "percent": 71},
-  "contradictions": [],
-  "total_directives": 27
-}
-```
-
 ### Check Output Format (prose, default mode `--check`)
 
 `--check` never writes. When no sidecar is stale it emits the verdict line, then the body-drift, conflict and render-freshness lines:
@@ -677,19 +649,3 @@ error: 2 sidecar(s) stale — 1 mechanically repairable (run edikt gov compile),
 ```
 
 A partially repairable sidecar is listed once, with the anchor that is still stale after the repair. `/edikt:adr:review`, `/edikt:invariant:review` and `/edikt:gov:review` read these `stale:` lines.
-
-Legacy mode (`--legacy --check`) emits the longer prose summary:
-
-```
-/edikt:gov:compile --check
-
-  Sources: {n} ADRs ({m} accepted), {j} invariants ({l} active), {g} guidelines
-  Sentinel coverage: {with_sentinels}/{total} documents
-  Contradictions: {count}
-  Conflicts: {count} (guideline vs ADR/invariant)
-  Topics: {count} would be generated
-  Directives: {count} would be generated
-
-  {If contradictions: list them}
-  {If clean: "All clear — governance compiles cleanly."}
-```

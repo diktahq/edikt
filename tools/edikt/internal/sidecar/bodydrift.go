@@ -233,7 +233,9 @@ func (s *Sidecar) CheckBodyDriftAgainstParent(projectRoot string, readFile func(
 // extraction saw prose it never saw, which converts this signal from "the
 // sidecar may be incomplete" into a silent, confident lie. That is strictly
 // worse than the unmeasured state it would be replacing, so the narrow call
-// site is a correctness constraint and not a stylistic one.
+// site is a correctness constraint and not a stylistic one. RecordAcceptance is
+// the one other writer of this field; it proves the extraction saw every word
+// but the status before it writes.
 //
 // Idempotent: stamping an unchanged parent rewrites the same digest.
 func StampBodyDigest(sidecarPath, parentPath string,

@@ -141,8 +141,8 @@ The resolved edikt binary is older than the commands that were just installed
 (or too old to say). Upgrade the binary first, then run /edikt:upgrade again.
 
   Homebrew install:  brew upgrade edikt
-  Project install:   curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash -s -- --project --ref v1.0.0
-  Global installer:  curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash -s -- --ref v1.0.0
+  Project install:   curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.1/install.sh | bash -s -- --project --ref v1.0.1
+  Global installer:  curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.1/install.sh | bash -s -- --ref v1.0.1
 
 Check which edikt comes first on PATH (`command -v edikt`). ~/.edikt/bin/edikt,
 linked from ~/.local/bin, shadows Homebrew's, so a brew upgrade can leave the old binary running.
@@ -379,7 +379,7 @@ owner's behalf. Existing review blocks are preserved without a repeated intervie
 Check that `$EDIKT_TEMPLATES` (resolved in §0y-bis) is non-empty and the directory it points to exists. If not:
 ```
 edikt templates not found. Re-install edikt:
-  curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash
+  curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.1/install.sh | bash
 ```
 
 Repeat the version read in 0a now, including on an offline run. If it reports `unknown`, remove the marker and stop before updating the project pin. Use the resulting version without a leading `v` as INSTALLED_VERSION. Read the project pin separately:

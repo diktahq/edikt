@@ -24,7 +24,7 @@ values. The owner supplies the reason in their terminal. This command never
 executes waive or set-mode.
 
 Check that `edikt` is on PATH. If absent, refuse and direct the user to install:
-`curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash`.
+`curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.1/install.sh | bash`.
 A binary that lacks the review verb is also not reviewed; direct the user to
 upgrade their install. Never substitute a different reviewer or infer clean.
 

@@ -15,10 +15,10 @@ The `edikt` CLI exists too and is fully discoverable (`edikt --help`). It's how 
 ## Install
 
 ```bash
-curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash -s -- --ref v1.0.0
+curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.1/install.sh | bash -s -- --ref v1.0.1
 ```
 
-Installs the v1.0.0 Go launcher (`edikt`) and the versioned payload under `~/.edikt/`. Owner-signed v1 builds verify both downloads with either of two embedded RSA public keys. The one-line install trusts the downloaded script. To authenticate the installer itself, first authenticate both public keys independently, verify `SHA256SUMS.rsa-sha256` over `SHA256SUMS` with either key using OpenSSL, and check the installer digest against that manifest. Upgrade the launcher before fetching a v1 payload. Legacy 0.x releases use Cosign.
+Installs the v1.0.1 Go launcher (`edikt`) and the versioned payload under `~/.edikt/`. Owner-signed v1 builds verify both downloads with either of two embedded RSA public keys. The one-line install trusts the downloaded script. To authenticate the installer itself, first authenticate both public keys independently, verify `SHA256SUMS.rsa-sha256` over `SHA256SUMS` with either key using OpenSSL, and check the installer digest against that manifest. Upgrade the launcher before fetching a v1 payload. Legacy 0.x releases use Cosign.
 
 The installer asks whether to install globally or into the current project only. Pass `--global` or `--project` to skip the question.
 
@@ -31,8 +31,8 @@ brew install diktahq/tap/edikt
 Homebrew installs **only the launcher binary**. The payload — commands, agents, hooks, rule packs — is fetched separately on first use, so a `brew install` alone does not set a project up.
 
 ```bash
-edikt install v1.0.0    # fetch the payload
-edikt use v1.0.0        # activate it and link the /edikt:* commands
+edikt install v1.0.1    # fetch the payload
+edikt use v1.0.1        # activate it and link the /edikt:* commands
 ```
 
 **The two halves upgrade independently.** `brew upgrade edikt` replaces the launcher; `edikt upgrade` fetches a new payload and never touches the binary. Update the launcher first. Upgrade stops if the active payload requires a newer binary.
@@ -45,8 +45,8 @@ The launcher manages multiple installed versions side-by-side. Use `/edikt:upgra
 
 ```bash
 edikt list                 # show all installed versions
-edikt install v1.0.0       # download and install a specific v1.0.x release
-edikt use v1.0.0           # activate it (switches the ~/.edikt/current symlink)
+edikt install v1.0.1       # download and install a specific v1.0.x release
+edikt use v1.0.1           # activate it (switches the ~/.edikt/current symlink)
 edikt rollback             # revert to the previous version
 ```
 
@@ -56,7 +56,7 @@ The installer above pins both the script and the payload. To install another sup
 
 ### Stay on the v0.4 line (legacy)
 
-If your project isn't ready for the sidecar architecture (introduced in v0.6.0 and current through v1.0.0), the v0.4.5 install path is still supported. v0.4.x lives in [diktahq/edikt-legacy](https://github.com/diktahq/edikt-legacy) (archived, read-only) — the current repo's history starts at v0.7.0:
+If your project isn't ready for the sidecar architecture (introduced in v0.6.0 and current through v1.0.1), the v0.4.5 install path is still supported. v0.4.x lives in [diktahq/edikt-legacy](https://github.com/diktahq/edikt-legacy) (archived, read-only) — the current repo's history starts at v0.7.0:
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/diktahq/edikt-legacy/v0.4.5/install.sh | bash
