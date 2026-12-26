@@ -1,5 +1,33 @@
 # Changelog
 
+## Edikt v1.0.1
+
+This release repairs the way from a decision to a compiled rule. In 1.0.0, edikt's own write guard refused `/edikt:gov:compile`, and `/edikt:adr:new` saved decisions under a name edikt could not find.
+
+### What changed
+
+- **Compile works.** `/edikt:gov:compile` runs `edikt gov compile`, which writes the index, topic files and skills. If the binary refuses, the command says so and stops.
+- **Decision file names.** `/edikt:adr:new` saves `ADR-NNN-{slug}.md` in your configured folder. `/edikt:invariant:new` uses the configured folder too.
+- **Replaced decisions.** When a new decision replaces an old one, the old one goes out of force once the new one is accepted. Compile names every record that still counts although an accepted record replaces it.
+- **No false body drift.** Accepting a new ADR is no longer reported as a changed decision.
+
+### Upgrade from 1.0.0
+
+1. Update the launcher with the [verified installer](#verify-the-installer) or `brew upgrade edikt`. With Homebrew, then run `edikt install v1.0.1` and `edikt use v1.0.1`.
+2. Check that `edikt version --binary` and `edikt version` both report 1.0.1. The new commands need the new binary.
+3. Start a fresh Claude Code session and run `/edikt:upgrade` in each project.
+4. Rename decisions saved without the `ADR-` prefix. `/edikt:adr:new` prints the list. If one has a sidecar, rename that too and update its `path:`.
+5. Run `/edikt:gov:compile`. If it prints `Replaced but still active`, change the status of each ADR it names to the one it shows, then compile again.
+6. If a decision you accepted on 1.0.0 is reported as `body-drift`, run `edikt sidecar record-acceptance --path <file>`, then compile again. It refuses if more than the status changed.
+
+### Behavior to know about
+
+`/edikt:gov:compile` now runs the `verify:` commands in your sidecars and reports the ones that fail. The first compile in a repository prints a notice and trusts it. Set `EDIKT_VERIFY_TRUST_MODE=block` to refuse those commands until you approve the repository with `--trust`, or pass `--skip-verify`. The `--legacy` option is gone.
+
+### Known limits
+
+After a replacement, the new ADR's path scope still needs approval. Until then its topic's rules do not load by path. Run `/edikt:sidecar:approve`, then compile again. The known limits of 1.0.0 still apply.
+
 ## Edikt v1.0.0
 
 **Upgrading from 0.9.1?** [Upgrade the launcher first](/guides/upgrading). The old launcher cannot verify the new signatures.
@@ -16,8 +44,8 @@
 ### Upgrade from 0.9.1
 
 1. Back up your work, including managed files and sidecars.
-2. [Verify the installer](#verify-the-installer) and run it, or upgrade the Homebrew launcher once the tap carries v1. For Homebrew, fetch and activate the payload with `edikt install v1.0.0` and `edikt use v1.0.0`.
-3. Check that `edikt version --binary` and `edikt version` both report 1.0.0.
+2. [Verify the installer](#verify-the-installer) and run it, or upgrade the Homebrew launcher once the tap carries v1. For Homebrew, fetch and activate the payload with `edikt install v1.0.1` and `edikt use v1.0.1`.
+3. Check that `edikt version --binary` and `edikt version` both report 1.0.1.
 4. Start a fresh Claude Code session. Run `/edikt:upgrade` in each project. If prompted, run `/edikt:migrate` and repeat the upgrade.
 5. Review the diff and run `/edikt:doctor`. Existing projects keep their review settings and remain opted out of Codex hooks unless previously enabled.
 
@@ -47,14 +75,14 @@ The primary key signed this release. After confirming the fingerprints, run the 
 ```bash
 (
   set -euo pipefail
-  base=https://github.com/diktahq/edikt/releases/download/v1.0.0
+  base=https://github.com/diktahq/edikt/releases/download/v1.0.1
   for file in install.sh SHA256SUMS SHA256SUMS.rsa-sha256; do
     curl -fsSLo "$file" "$base/$file"
   done
   openssl dgst -sha256 -verify primary.pem -signature SHA256SUMS.rsa-sha256 SHA256SUMS
   shasum -a 256 install.sh | grep -Fx -f - SHA256SUMS
-  bash install.sh --ref v1.0.0
+  bash install.sh --ref v1.0.1
 )
 ```
 
-The 565-byte `SHA256SUMS` file has SHA-256 digest `ca5bac7104b2ac1108d87253b416549becdc40d6e53c59ddfdf2282400556309`.
+The 565-byte `SHA256SUMS` file has SHA-256 digest `a3070913e0f212bce5fa8397c97903b4036575caa70b1d7db956e73fbeb03000`.

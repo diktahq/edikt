@@ -23,10 +23,10 @@ Before upgrading the project, edikt checks if a newer version is available on Gi
 - **No network** — warns and continues with the installed version.
 
 ```text
-📦 edikt v1.0.0 is available (you have v0.9.1).
+📦 edikt v1.0.1 is available (you have v1.0.0).
 
   Update now:
-    curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash -s -- --ref v1.0.0
+    curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.1/install.sh | bash -s -- --ref v1.0.1
 
   Then re-run /edikt:upgrade to apply changes to this project.
   To skip this check: /edikt:upgrade --offline

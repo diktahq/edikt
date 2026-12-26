@@ -1,6 +1,6 @@
 # Upgrade to v1.0
 
-**Upgrade the launcher first.** Edikt 1.0.0 uses a new release signature that the 0.9.1 launcher cannot verify. Commit or back up your project before you start, including sidecars and any edits to `CLAUDE.md` and `AGENTS.md`.
+**Upgrade the launcher first.** Since 1.0.0, edikt uses a release signature that the 0.9.1 launcher cannot verify. Coming from 1.0.0, you still need the new launcher, because the 1.0.1 commands call a verb that 1.0.0 does not have. Commit or back up your project before you start, including sidecars and any edits to `CLAUDE.md` and `AGENTS.md`.
 
 ## Install the launcher and payload
 
@@ -8,22 +8,22 @@ Choose the method you used to install Edikt.
 
 ### Installer
 
-Follow [Verify the installer](/changelog#verify-the-installer) to authenticate the download and run the installer. It installs the launcher and activates the v1.0.0 payload. Keep the same installation scope you used previously.
+Follow [Verify the installer](/changelog#verify-the-installer) to authenticate the download and run the installer. It installs the launcher and activates the v1.0.1 payload. Keep the same installation scope you used previously.
 
 ### Homebrew
 
-Once the tap offers 1.0.0, update the launcher and check its version.
+Once the tap offers 1.0.1, update the launcher and check its version.
 
 ```bash
 brew upgrade edikt
 edikt version --binary
 ```
 
-When the launcher reports 1.0.0, install the commands, agents and hooks.
+When the launcher reports 1.0.1, install the commands, agents and hooks.
 
 ```bash
-edikt install v1.0.0
-edikt use v1.0.0
+edikt install v1.0.1
+edikt use v1.0.1
 ```
 
 ## Check both versions
@@ -33,7 +33,7 @@ edikt version --binary
 edikt version
 ```
 
-Both should report **1.0.0**. If the launcher is older, use `command -v edikt` to check which executable your shell selects. If only the payload is older, run `edikt use v1.0.0` after installing it.
+Both should report **1.0.1**. If the launcher is older, use `command -v edikt` to check which executable your shell selects. If only the payload is older, run `edikt use v1.0.1` after installing it.
 
 ## Upgrade each project
 
@@ -50,6 +50,8 @@ New agents inherit the current session model. A separate headless evaluator uses
 
 ## Payload version management
 
-Use `edikt list` to inspect installed payloads and `edikt use v1.0.0` to select this release. `edikt rollback` switches to the previous payload. It leaves project files and the launcher unchanged. Restore your project backup separately if you need to undo a migration.
+Use `edikt list` to inspect installed payloads and `edikt use v1.0.1` to select this release. `edikt rollback` switches to the previous payload. It leaves project files and the launcher unchanged. Restore your project backup separately if you need to undo a migration.
 
-See the [v1.0 changelog](/changelog) for behavior changes and known limits.
+Coming from 1.0.0? Follow the [steps for 1.0.1](/changelog#upgrade-from-1-0-0) for renamed decisions and false body drift.
+
+See the [changelog](/changelog) for behavior changes and known limits.

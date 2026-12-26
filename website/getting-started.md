@@ -27,10 +27,10 @@ All committed to your repo. Your whole team gets identical governance. New to ed
 The quick install below trusts the downloaded script. To check it before running it, follow [Verify the installer](/changelog#verify-the-installer).
 
 ```bash
-curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.0/install.sh | bash -s -- --ref v1.0.0
+curl -fsSL https://github.com/diktahq/edikt/releases/download/v1.0.1/install.sh | bash -s -- --ref v1.0.1
 ```
 
-Installs the v1.0.0 Go launcher (`bin/edikt`) and the versioned payload under `~/.edikt/`. Owner-signed v1 builds verify both downloads with either of two embedded RSA public keys. The one-line install trusts the downloaded script. To authenticate the installer itself, first authenticate both public keys independently, verify `SHA256SUMS.rsa-sha256` over `SHA256SUMS` with either key using OpenSSL, and check the installer digest against that manifest. Upgrade the launcher before fetching a v1 payload. Legacy 0.x releases use Cosign.
+Installs the v1.0.1 Go launcher (`bin/edikt`) and the versioned payload under `~/.edikt/`. Owner-signed v1 builds verify both downloads with either of two embedded RSA public keys. The one-line install trusts the downloaded script. To authenticate the installer itself, first authenticate both public keys independently, verify `SHA256SUMS.rsa-sha256` over `SHA256SUMS` with either key using OpenSSL, and check the installer digest against that manifest. Upgrade the launcher before fetching a v1 payload. Legacy 0.x releases use Cosign.
 
 The installer asks whether to install globally or into the current project only. Pass `--global` or `--project` to skip the question.
 
@@ -38,8 +38,8 @@ The installer asks whether to install globally or into the current project only.
 
 ```bash
 brew install diktahq/tap/edikt
-edikt install v1.0.0
-edikt use v1.0.0
+edikt install v1.0.1
+edikt use v1.0.1
 ```
 
 Three commands rather than one, because a Homebrew formula installs a **binary** — the launcher — and nothing else. The payload it runs (commands, agents, hooks, rule packs) is a separate download, so `brew install` on its own leaves you with a working `edikt` binary and no `/edikt:*` commands in Claude Code.
